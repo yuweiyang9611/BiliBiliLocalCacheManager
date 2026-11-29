@@ -242,7 +242,11 @@ export interface DesktopInfo {
   displayBackend: 'win32' | 'x11';
 }
 
+import type { UpdateAction, UpdateState } from './update';
+
 export interface CacheManagerApi {
+  update(action: UpdateAction): Promise<UpdateState>;
+  onUpdateChanged(listener: (state: UpdateState) => void): () => void;
   getTaskHistory(): Promise<TaskHistorySnapshot>;
   accessExportOutput(taskId: string, action: 'open' | 'copy'): Promise<void>;
   onTaskHistoryChanged(listener: () => void): () => void;

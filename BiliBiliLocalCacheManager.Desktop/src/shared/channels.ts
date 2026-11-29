@@ -1,4 +1,6 @@
 export const channels = Object.freeze({
+  update: 'cache-manager:update',
+  updateChanged: 'cache-manager:update-changed',
   taskHistory: 'cache-manager:task-history',
   exportOutput: 'cache-manager:export:output',
   taskHistoryChanged: 'cache-manager:task-history-changed',

@@ -3,6 +3,8 @@ import type { AppSettings, CacheDetailsRequest, CacheManagerApi, HostProgress, S
 import { channels } from '../shared/channels';
 
 const api: CacheManagerApi = {
+  update: action => ipcRenderer.invoke(channels.update, action),
+  onUpdateChanged: listener => subscribe(channels.updateChanged, listener),
   getTaskHistory: () => ipcRenderer.invoke(channels.taskHistory),
   accessExportOutput: (taskId, action) => ipcRenderer.invoke(channels.exportOutput, taskId, action),
   onTaskHistoryChanged: (listener) => subscribe(channels.taskHistoryChanged, listener),

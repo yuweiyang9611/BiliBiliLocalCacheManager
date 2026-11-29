@@ -748,12 +748,41 @@ describe('renderer recovery', () => {
     expect(await invoke(channels.operationStates, owner)).toEqual([state]);
   });
 
+  it('rejects directory selection during update installation', () => {
+    const updates = { state: { status: 'installing', currentVersion: '1.0.0', mode: 'auto' } as const, act: vi.fn() };
+    unregister = registerIpc(createDeferredBridge().bridge, () => null, undefined, updates);
+    expect(() => invoke(channels.chooseRoot, trustedEvent(906))).toThrow('正在安装更新');
+  });
+
+  it('counts an open native directory picker when checking whether update installation can start', async () => {
+    const fake = createDeferredBridge();
+    const state = { status: 'downloaded', currentVersion: '1.0.0', mode: 'auto' } as const;
+    const updates = { state, act: vi.fn(async (_action: unknown, busy: () => boolean) => {
+      if (busy()) throw Error('busy');
+      return state;
+    }) };
+    unregister = registerIpc(fake.bridge, () => null, undefined, updates);
+    const owner = trustedEvent(906);
+    let close!: () => void;
+    electronMocks.showOpenDialog.mockImplementationOnce(() => new Promise(resolve => {
+      close = () => resolve({ canceled: true, filePaths: [] });
+    }));
+    const picker = invoke(channels.chooseRoot, owner);
+    await expect(invoke(channels.update, owner, 'install')).rejects.toThrow('busy');
+    close();
+    await picker;
+    expect(await invoke(channels.update, owner, 'install')).toEqual(state);
+  });
+
   it('rejects untrusted recovery requests and releases failed invocation guards', async () => {
     const fake = createImmediateBridge();
     unregister = registerIpc(fake.bridge, () => null);
     const untrusted = trustedEvent(904);
     Object.assign(untrusted.senderFrame!, { url: 'https://untrusted.invalid/' });
     expect(() => invoke(channels.reloadWhenIdle, untrusted)).toThrow();
+    for (const action of ['state', 'check', 'download', 'install', 'open']) {
+      expect(() => invoke(channels.update, untrusted, action)).toThrow(/非可信/);
+    }
     expect(untrusted.sender.reload).not.toHaveBeenCalled();
     const owner = trustedEvent(905);
     electronMocks.showOpenDialog.mockRejectedValue(new Error('dialog failed'));

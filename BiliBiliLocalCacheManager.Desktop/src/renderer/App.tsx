@@ -1087,7 +1087,9 @@ export function App() {
               notify(diskOutcomeKind(completed.result), diskOutcomeMessage('永久删除', completed.result.purged.length, completed.result));
             })(); },
           })} />}
-          {page === 'settings' && <SettingsPage value={draftSettings} canSave={canSaveSettings}
+          {page === 'settings' && <SettingsPage installHint={(Object.keys(draftEdits) as (keyof AppSettings)[]).some(key => draftEdits[key] !== settings[key])
+            ? '请先保存设置。' : confirm || batchReport?.status === 'confirmation' || blockedOperations.current || operationInFlight.current
+              ? '请先完成当前操作或确认。' : ''} value={draftSettings} canSave={canSaveSettings}
             edit={patch => setDraftEdits(current => ({ ...current, ...patch }))} browse={async () => {
             const value = await run('正在选择缓存目录…', () => cacheManager.chooseRootDirectory(draftSettings.rootPath));
             if (value) setDraftEdits(current => ({ ...current, rootPath: value }));

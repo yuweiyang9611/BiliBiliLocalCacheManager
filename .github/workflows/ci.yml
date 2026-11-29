@@ -201,6 +201,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - run: npm ci --prefix scripts --ignore-scripts
       - name: Test release acceptance validation
         run: node --test scripts/validate-desktop-acceptance.test.mjs
 
@@ -334,7 +335,8 @@ jobs:
           $destination = "artifacts/ci/$rid/desktop"
           New-Item -ItemType Directory -Path $destination -Force | Out-Null
           if ($rid -eq "win-x64") {
-            foreach ($extension in @("exe", "zip")) {
+            Copy-Item -LiteralPath "BiliBiliLocalCacheManager.Desktop/release/latest.yml" -Destination $destination -ErrorAction Stop
+            foreach ($extension in @("exe", "zip", "exe.blockmap")) {
               $expected = "BiliBiliLocalCacheManager.Desktop/release/BiliBiliLocalCacheManager-$desktopVersion-windows-x64.$extension"
               if (-not (Test-Path -LiteralPath $expected -PathType Leaf)) { throw "Missing $expected" }
               Copy-Item -LiteralPath $expected -Destination $destination

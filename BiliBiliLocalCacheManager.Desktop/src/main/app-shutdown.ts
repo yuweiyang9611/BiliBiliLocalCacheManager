@@ -1,3 +1,8 @@
+export async function prepareForInstall(host: { prepareForInstall(): Promise<void> }, history: { flush(): Promise<void> }) {
+  try { await host.prepareForInstall(); }
+  finally { await history.flush(); }
+}
+
 interface QuitEvent {
   preventDefault(): void;
 }

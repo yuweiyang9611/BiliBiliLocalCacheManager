@@ -126,6 +126,8 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
+      - uses: actions/checkout@v7
+      - run: npm ci --prefix scripts --ignore-scripts
       - name: Download native release payloads
         uses: actions/download-artifact@v8
         with:
@@ -145,6 +147,8 @@ jobs:
             "BiliBiliLocalCacheManager-${version}-linux-x64.rpm"
             "BiliBiliLocalCacheManager-${version}-windows-x64.exe"
             "BiliBiliLocalCacheManager-${version}-windows-x64.zip"
+            "BiliBiliLocalCacheManager-${version}-windows-x64.exe.blockmap"
+            "latest.yml"
           )
           mapfile -d '' expected_sorted < <(printf '%s\0' "${expected[@]}" | sort -z)
           mapfile -d '' payloads < <(find . -maxdepth 1 -type f -printf '%f\0' | sort -z)
@@ -160,6 +164,7 @@ jobs:
               exit 1
             fi
           done
+          node ../../scripts/validate-desktop-acceptance.mjs --check-update-metadata . "$version"
           sha256sum "${payloads[@]}" > SHA256SUMS.txt
 
       - name: Publish GitHub release

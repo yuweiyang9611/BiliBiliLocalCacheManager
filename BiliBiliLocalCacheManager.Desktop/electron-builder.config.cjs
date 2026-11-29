@@ -29,6 +29,7 @@ module.exports = {
   appId: 'io.github.bilibililocalcachemanager',
   productName: '哔哩哔哩本地缓存管理器',
   asar: true,
+  publish: { provider: 'github', owner: 'yuweiyang9611', repo: 'BiliBiliLocalCacheManager' },
   forceCodeSigning: process.platform === 'win32' && Boolean(process.env.CSC_LINK?.trim()),
   afterPack: applyStrictElectronFuses,
   electronFuses: {

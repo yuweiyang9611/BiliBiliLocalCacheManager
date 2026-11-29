@@ -19,7 +19,7 @@ test('promotion tolerates downloads and reordered assets but rejects changed rel
   assert.throws(() => validateReleaseIdentity(before, { ...current, isPrerelease: false }));
 });
 
-async function fixture(t, schemaVersion = 2) {
+async function fixture(t, schemaVersion = 2, mutateMetadata = text => text) {
   const assetsDirectory = await mkdtemp(path.join(tmpdir(), 'blcm-acceptance-'));
   t.after(() => rm(assetsDirectory, { recursive: true, force: true }));
   const tag = 'v0.4.0', commit = 'a'.repeat(40);
@@ -29,13 +29,18 @@ async function fixture(t, schemaVersion = 2) {
     'BiliBiliLocalCacheManager-0.4.0-linux-x64.rpm',
     'BiliBiliLocalCacheManager-0.4.0-windows-x64.exe',
     'BiliBiliLocalCacheManager-0.4.0-windows-x64.zip',
+    ...(schemaVersion === 3 ? ['latest.yml', 'BiliBiliLocalCacheManager-0.4.0-windows-x64.exe.blockmap'] : []),
     ...(schemaVersion === 1 ? [
       'BiliBiliLocalCacheManager-cli-v0.4.0-linux-x64.tar.gz',
       'BiliBiliLocalCacheManager-cli-v0.4.0-win-x64.zip',
     ] : []),
   ];
   for (const name of names) {
-    const bytes = Buffer.from(name);
+    const exe = names.find(file => file.endsWith('.exe'));
+    const digest = createHash('sha512').update(exe).digest('base64');
+    const metadata = ['version: 0.4.0', 'files:', '  - url: ' + exe, '    sha512: ' + digest,
+      '    size: ' + exe.length, 'path: ' + exe, 'sha512: ' + digest].join('\n');
+    const bytes = Buffer.from(name === 'latest.yml' ? mutateMetadata(metadata) : name);
     await writeFile(path.join(assetsDirectory, name), bytes);
     assets.push({ name, sha256: createHash('sha256').update(bytes).digest('hex') });
   }
@@ -79,9 +84,9 @@ for (const [schemaVersion, mismatchedSchema] of [[1, 2], [2, 1]]) {
 }
 test('rejects unsupported acceptance schemas instead of guessing an asset profile', async t => {
   const options = await fixture(t);
-  options.record.schemaVersion = 3;
+  options.record.schemaVersion = 4;
   await assert.rejects(validateAcceptance(options), /schema/);
-  assert.throws(() => expectedAssets('0.4.0', 3), /schema/);
+  assert.throws(() => expectedAssets('0.4.0', 4), /schema/);
 });
 for (const [name, mutate] of [
   ['missing desktop', record => record.environments.pop()],
@@ -98,6 +103,15 @@ for (const [name, mutate] of [
     const options = await fixture(t);
     mutate(options.record);
     await assert.rejects(validateAcceptance(options));
+  });
+}
+test('verifies updater metadata with the four packages', async t => {
+  assert.equal((await validateAcceptance(await fixture(t, 3))).assets, 6);
+});
+for (const field of ['version', 'path', 'url', 'size', 'sha512']) {
+  test('rejects incorrect latest.yml ' + field, async t => {
+    const options = await fixture(t, 3, text => text.replace(field + ': ', field + ': wrong'));
+    await assert.rejects(validateAcceptance(options), /latest.yml/);
   });
 }
 test('rejects replacement packages', async t => {

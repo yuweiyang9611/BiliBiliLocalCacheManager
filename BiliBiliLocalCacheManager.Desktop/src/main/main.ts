@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DesktopHostBridge } from './host-bridge';
-import { AppShutdown } from './app-shutdown';
+import { UpdateManager } from './update-manager';
+import { AppShutdown, prepareForInstall } from './app-shutdown';
 import { registerIpc } from './ipc';
 import { TaskHistoryStore } from './task-history';
 import { channels } from '../shared/channels';
@@ -23,6 +24,7 @@ protocol.registerSchemesAsPrivileged([{
   },
 }]);
 
+const developmentUrl = 'http://127.0.0.1:5173/';
 const smokeTest = process.argv.includes('--smoke-test');
 const smokeReadyToken = 'READY renderer-bootstrap-v1';
 const smokeFixtureTitle = 'Electron smoke fixture';
@@ -145,7 +147,6 @@ const dirname = __dirname;
 let smokeCompleted = false;
 
 function createWindow(): BrowserWindow {
-  const developmentUrl = 'http://127.0.0.1:5173/';
   const configuredDevelopmentUrl = process.env.VITE_DEV_SERVER_URL
     ? new URL(process.env.VITE_DEV_SERVER_URL).href
     : null;
@@ -211,6 +212,11 @@ function attachSmokeTest(window: BrowserWindow): void {
     void (async () => {
       try {
         await waitForRendererBootstrap(window);
+        const expectedMode = app.commandLine.getSwitchValue('expect-update-mode');
+        if (expectedMode) {
+          const actualMode = await window.webContents.executeJavaScript("window.cacheManager.update('state').then(state => state.mode)");
+          if (actualMode !== expectedMode) throw new Error('Unexpected packaged update mode: ' + actualMode);
+        }
         clearTimeout(timeout);
         await completeSmokeTest(0, `${smokeReadyToken} Renderer bootstrap, settings load, startup scan, lazy details, and Desktop Host IPC are healthy.`);
       } catch (error) {
@@ -286,7 +292,12 @@ if (supported && singleInstance) {
     registerRendererProtocol();
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
-    unregisterIpc = registerIpc(bridge, () => mainWindow, taskHistory);
+    const updates = new UpdateManager(state => {
+      const contents = mainWindow?.webContents;
+      if (contents && !contents.isDestroyed() &&
+          [packagedRendererUrl, developmentUrl].includes(contents.getURL())) contents.send(channels.updateChanged, state);
+    }, smokeTest || Boolean(process.env.BLCM_ISOLATED_TEST), (url, options) => net.fetch(url, options), () => prepareForInstall(bridge, taskHistory));
+    unregisterIpc = registerIpc(bridge, () => mainWindow, taskHistory, updates, () => shutdown.isShuttingDown);
     mainWindow = createWindow();
   });
 

@@ -15,7 +15,7 @@
   "scripts": {
     "dev": "npm run build:electron && concurrently -k -s first \"vite --host 127.0.0.1\" \"wait-on tcp:127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
     "build": "npm run clean && npm run build:electron && vite build",
-    "build:electron": "esbuild src/main/main.ts --bundle --platform=node --format=cjs --target=node24 --external:electron --outfile=dist-electron/main.cjs && esbuild src/preload/preload.ts --bundle --platform=node --format=cjs --target=node24 --external:electron --outfile=dist-electron/preload.cjs",
+    "build:electron": "esbuild src/main/main.ts --bundle --platform=node --format=cjs --target=node24 --external:electron --external:electron-updater --outfile=dist-electron/main.cjs && esbuild src/preload/preload.ts --bundle --platform=node --format=cjs --target=node24 --external:electron --outfile=dist-electron/preload.cjs",
     "clean": "node -e \"for (const p of ['dist','dist-electron']) require('node:fs').rmSync(p,{recursive:true,force:true})\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -24,14 +24,16 @@
     "test:e2e": "node ../scripts/run-desktop-e2e.cjs",
     "check": "npm run typecheck && npm run test && npm run build",
     "smoke": "electron . --smoke-test",
-    "pack": "npm run build && electron-builder --config electron-builder.config.cjs --dir",
+    "pack": "npm run build && electron-builder --config electron-builder.config.cjs --dir --publish never",
     "dist": "npm run build && electron-builder --config electron-builder.config.cjs --publish never",
     "dist:win": "npm run build && electron-builder --config electron-builder.config.cjs --win nsis zip --x64 --publish never",
     "dist:linux": "npm run build && electron-builder --config electron-builder.config.cjs --linux deb rpm --x64 --publish never"
   },
   "dependencies": {
+    "electron-updater": "6.8.11",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "semver": "7.8.6"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",
@@ -40,6 +42,7 @@
     "@types/node": "24.13.3",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.5",
+    "@types/semver": "7.8.0",
     "@vitejs/plugin-react": "6.1.0",
     "concurrently": "10.0.6",
     "cross-env": "10.1.0",

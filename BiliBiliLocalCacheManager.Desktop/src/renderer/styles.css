@@ -190,7 +190,7 @@ code { color: #8eb7f8; font: 10px ui-monospace, SFMono-Regular, Consolas, monosp
 .settings-fields label > select { width: 100%; }
 .inline-fields { grid-template-columns: repeat(2, 1fr); }
 .settings-fields small { color: var(--subtle); }
-.settings-actions { display: flex; justify-content: flex-end; }
+.settings-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
 .health-card { display: flex; align-items: center; gap: 15px; padding: 17px; }
 .health-orb { display: grid; place-items: center; width: 42px; height: 42px; color: #ff9ba8; background: rgba(255,107,125,.1); border-radius: 50%; }

@@ -2,11 +2,13 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { load, JSON_SCHEMA } from 'js-yaml';
 import { pathToFileURL } from 'node:url';
 
 export function expectedAssets(version, schemaVersion = 2) {
-  requireValue(schemaVersion === 1 || schemaVersion === 2, 'Unsupported acceptance schema.');
+  requireValue([1, 2, 3].includes(schemaVersion), 'Unsupported acceptance schema.');
   return [
+    ...(schemaVersion === 3 ? ['latest.yml', `BiliBiliLocalCacheManager-${version}-windows-x64.exe.blockmap`] : []),
     ...(schemaVersion === 1 ? [
       `BiliBiliLocalCacheManager-cli-v${version}-linux-x64.tar.gz`,
       `BiliBiliLocalCacheManager-cli-v${version}-win-x64.zip`,
@@ -40,15 +42,33 @@ function sameSet(left, right) {
     [...left].sort().every((value, index) => value === [...right].sort()[index]);
 }
 
+async function validateUpdateMetadata(directory, version) {
+  const name = 'BiliBiliLocalCacheManager-' + version + '-windows-x64.exe';
+  const hash = createHash('sha512');
+  let size = 0;
+  for await (const chunk of createReadStream(path.join(directory, name))) {
+    hash.update(chunk);
+    size += chunk.length;
+  }
+  const digest = hash.digest('base64');
+  const metadata = load(await readFile(path.join(directory, 'latest.yml'), 'utf8'), { schema: JSON_SCHEMA });
+  const installer = metadata?.files?.[0];
+  requireValue(metadata?.version === version && metadata.path === name && metadata.sha512 === digest &&
+    Array.isArray(metadata.files) && metadata.files.length === 1 && installer?.url === name &&
+    installer.size === size && installer.sha512 === digest,
+    'latest.yml does not match the Windows installer.');
+}
+
 export async function validateAcceptance({ record, assetsDirectory, tag, commit }) {
   requireValue(/^v\d+\.\d+\.\d+$/.test(tag), 'Only stable version tags may be promoted.');
-  requireValue((record.schemaVersion === 1 || record.schemaVersion === 2) && record.tag === tag,
+  requireValue(([1, 2, 3].includes(record.schemaVersion)) && record.tag === tag,
     'Acceptance schema or tag does not match.');
   requireValue(/^[0-9a-f]{40}$/.test(commit) && record.commit === commit, 'Acceptance commit does not match the tag.');
   const expected = expectedAssets(tag.slice(1), record.schemaVersion);
   requireValue(Array.isArray(record.assets) && sameSet(record.assets.map(value => value.name), expected), 'Acceptance asset set is incomplete or duplicated.');
   const files = await readdir(assetsDirectory);
   requireValue(sameSet(files.filter(name => name !== 'desktop-acceptance.json'), [...expected, 'SHA256SUMS.txt']), 'Release asset set does not match.');
+  if (record.schemaVersion === 3) await validateUpdateMetadata(assetsDirectory, tag.slice(1));
   const sums = (await readFile(path.join(assetsDirectory, 'SHA256SUMS.txt'), 'utf8')).replace(/^\uFEFF/, '').trim().split(/\r?\n/);
   const parsedSums = sums.map(line => /^([0-9a-fA-F]{64}) [ *](.+)$/.exec(line));
   requireValue(parsedSums.every(Boolean) && sameSet(parsedSums.map(match => match?.[2]), expected), 'SHA256SUMS.txt is invalid.');
@@ -90,7 +110,9 @@ export async function validateAcceptance({ record, assetsDirectory, tag, commit 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
-    if (process.argv[2] === '--check-release-state') {
+    if (process.argv[2] === '--check-update-metadata') {
+      await validateUpdateMetadata(process.argv[3], process.argv[4]);
+    } else if (process.argv[2] === '--check-release-state') {
       const snapshots = await Promise.all(process.argv.slice(3).map(async file => JSON.parse(await readFile(file, 'utf8'))));
       requireValue(snapshots.length === 2, 'Two release snapshots are required.');
       validateReleaseIdentity(...snapshots);
