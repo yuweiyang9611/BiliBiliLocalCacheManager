@@ -336,7 +336,9 @@ try {
     Assert-NativeCommandSucceeded "npm ci"
 
     if (-not $SkipTests) {
-        node --test ../scripts/validate-desktop-acceptance.test.mjs
+        npm ci --prefix $PSScriptRoot --ignore-scripts
+        Assert-NativeCommandSucceeded "Release validator dependency installation"
+        node --test (Join-Path $PSScriptRoot "validate-desktop-acceptance.test.mjs")
         Assert-NativeCommandSucceeded "Release acceptance tests"
         npm run typecheck
         Assert-NativeCommandSucceeded "Electron typecheck"
