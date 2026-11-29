@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
-## [0.6.1] - 2026-11-29
+## [0.6.2] - 2026-11-29
 
 ### Added
 
@@ -15,7 +15,7 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
-- Install the release validator's locked dependencies before testing on a clean Windows or Linux builder.
+- Install the release validator's locked dependencies from the scripts directory before building Windows and Linux packages.
 
 ## [0.5.0] - 2026-11-29
 

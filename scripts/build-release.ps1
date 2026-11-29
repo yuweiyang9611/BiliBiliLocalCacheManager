@@ -223,6 +223,19 @@ if (-not [string]::Equals([string]$desktopPackage.version, $Version, $platformSt
     throw "Desktop package version $($desktopPackage.version) does not match release version $Version"
 }
 
+if (-not $SkipTests) {
+    Push-Location -LiteralPath $PSScriptRoot
+    try {
+        npm ci --ignore-scripts
+        Assert-NativeCommandSucceeded "Release validator dependency installation"
+        node --test validate-desktop-acceptance.test.mjs
+        Assert-NativeCommandSucceeded "Release acceptance tests"
+    }
+    finally {
+        Pop-Location
+    }
+}
+
 $artifactsRoot = [IO.Path]::GetFullPath((Join-Path $repositoryRoot "artifacts"))
 $artifactsPrefix = $artifactsRoot.TrimEnd(
     [IO.Path]::DirectorySeparatorChar,
@@ -336,10 +349,6 @@ try {
     Assert-NativeCommandSucceeded "npm ci"
 
     if (-not $SkipTests) {
-        npm ci --prefix $PSScriptRoot --ignore-scripts
-        Assert-NativeCommandSucceeded "Release validator dependency installation"
-        node --test (Join-Path $PSScriptRoot "validate-desktop-acceptance.test.mjs")
-        Assert-NativeCommandSucceeded "Release acceptance tests"
         npm run typecheck
         Assert-NativeCommandSucceeded "Electron typecheck"
         npm test
