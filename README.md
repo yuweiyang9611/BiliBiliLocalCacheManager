@@ -184,7 +184,10 @@ dotnet test BiliBiliLocalCacheManager.Playback.Tests/BiliBiliLocalCacheManager.P
 - `BiliBiliLocalCacheManager-<版本>-windows-x64.zip`：Windows 免安装桌面包
 - `BiliBiliLocalCacheManager-<版本>-linux-x64.deb`：Linux deb 桌面包
 - `BiliBiliLocalCacheManager-<版本>-linux-x64.rpm`：Linux rpm 桌面包
+- `latest.yml` 和安装器的 `.exe.blockmap` 供 Windows NSIS 更新使用，也纳入发布校验值。
 - `SHA256SUMS-<rid>.txt`：本地脚本生成的当前平台校验值；GitHub Release 会合并为 `SHA256SUMS.txt`
+
+在设置中点击“检查更新”可查询最新正式版，启动时保持离线。Windows NSIS 安装版支持分步确认下载和重启安装，要求主程序和安装器均具有有效且一致的发布者签名。签名检查失败时请通过官方发布页手动更新。Windows ZIP、Linux DEB/RPM 和开发版可从设置打开发布页手动更新。
 
 当前流水线没有仓库内置的代码签名证书；本地脚本与未配置发布密钥的 CI 所生成的 Windows 可执行文件默认未签名，可能触发 SmartScreen。维护者可通过 GitHub Actions secrets `WINDOWS_CSC_LINK` 与 `WINDOWS_CSC_KEY_PASSWORD` 提供 electron-builder 兼容的证书；一旦配置证书，构建会强制签名主程序、内置 Host 与安装器，签名失败即终止。SHA-256 校验值可检查下载完整性，但不能替代 Authenticode 发布者身份验证。
 

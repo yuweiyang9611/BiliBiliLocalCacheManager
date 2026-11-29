@@ -48,7 +48,9 @@ const allowedSettingKeys = new Set<keyof AppSettings>([
   'transcodeCacheRetentionDays', 'transcodeCacheMaxSizeGigabytes',
 ]);
 
-export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserWindow | null, history?: TaskHistoryStore): () => void {
+import type { UpdateManager } from './update-manager';
+
+export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserWindow | null, history?: TaskHistoryStore, updates?: Pick<UpdateManager, 'state' | 'act'>, shuttingDown = () => false): () => void {
   type SenderState = {
     sender: IpcMainInvokeEvent['sender'];
     calls: Map<string, HostCall<unknown>>;
@@ -87,6 +89,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   const handle = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
     handlers.push([channel, listener]);
     ipcMain.handle(channel, (event, ...args) => {
+      if (updates?.state.status === 'installing') return ipcFailure(new Error('正在安装更新。'));
       const tracked = channel !== channels.reloadWhenIdle;
       if (tracked) pendingInvocations.set(event.sender.id, (pendingInvocations.get(event.sender.id) ?? 0) + 1);
       const finish = () => {
@@ -141,6 +144,12 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
     }
   };
 
+  handle(channels.update, (event, action) => {
+    assertTrusted(event);
+    if (!updates || (action !== 'state' && action !== 'check' && action !== 'download' && action !== 'install' && action !== 'open')) throw Error('更新操作无效。');
+    return updates.act(action, () => shuttingDown() || pendingInvocations.size > 1 || (pendingInvocations.get(event.sender.id) ?? 0) > 1 ||
+      activeRequests.size > 0);
+  });
   handle(channels.reloadWhenIdle, (event) => {
     assertTrusted(event);
     if (pendingInvocations.get(event.sender.id) || activeRequests.get(event.sender.id)?.calls.size) return false;

@@ -95,6 +95,8 @@ function createCacheDetails(
 
 function createApi(): CacheManagerApi {
   const api: CacheManagerApi = {
+    update: async () => ({ status: 'idle', mode: 'manual', currentVersion: '1.0.0' }),
+    onUpdateChanged: () => () => {},
     getTaskHistory: vi.fn().mockResolvedValue({ entries: [] }),
     accessExportOutput: vi.fn().mockResolvedValue(undefined),
     onTaskHistoryChanged: vi.fn().mockReturnValue(() => undefined),
@@ -497,6 +499,7 @@ describe('desktop renderer', () => {
   });
 
   it('preserves the active library query and scan mode when saving an unrelated preference', async () => {
+    api.update = vi.fn().mockResolvedValue({ status: 'downloaded', mode: 'auto', currentVersion: '1.0.0' });
     await renderScannedLibrary();
     fireEvent.click(screen.getByLabelText('包含未完成缓存'));
     fireEvent.click(screen.getByRole('button', { name: /扫描缓存/ }));
@@ -506,7 +509,11 @@ describe('desktop renderer', () => {
     await waitFor(() => expect(api.search).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     expect(screen.getByLabelText('扫描时包含下载未完成的缓存')).toBeChecked();
+    const install = await screen.findByRole('button', { name: '重启并安装' });
+    expect(install).toBeEnabled();
     fireEvent.change(screen.getByRole('spinbutton', { name: /保留天数/ }), { target: { value: '1' } });
+    expect(install).toBeDisabled();
+    expect(screen.getByText('请先保存设置。')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({
       transcodeCacheRetentionDays: 1, includeIncomplete: true, keyword: query,

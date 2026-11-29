@@ -264,6 +264,12 @@ export class DesktopHostBridge extends EventEmitter {
     return true;
   }
 
+  async prepareForInstall(): Promise<void> {
+    // IPC blocks new Host calls while installing. Resume on demand if installation fails.
+    try { await (this.#disposal ??= this.#dispose()); }
+    finally { if (!this.#stopping) this.#disposal = null; }
+  }
+
   dispose(): Promise<void> {
     this.#stopping = true;
     return this.#disposal ??= this.#dispose();
@@ -461,7 +467,7 @@ export class DesktopHostBridge extends EventEmitter {
       }
     }
     if (kill) context.child.kill();
-    if (!this.#stopping) this.emit('unavailable', error.message);
+    if (!this.#stopping && error.code !== 'APP_CLOSING') this.emit('unavailable', error.message);
   }
 }
 

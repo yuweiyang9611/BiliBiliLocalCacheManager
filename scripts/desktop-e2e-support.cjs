@@ -34,7 +34,7 @@ function electronExecutable() {
 }
 
 function electronEnvironment(overrides = {}) {
-  const environment = { ...process.env, ...overrides };
+  const environment = { ...process.env, ...overrides, BLCM_ISOLATED_TEST: '1' };
   delete environment.ELECTRON_RUN_AS_NODE;
   delete environment.ELECTRON_OVERRIDE_DIST_PATH;
   delete environment.VITE_DEV_SERVER_URL;

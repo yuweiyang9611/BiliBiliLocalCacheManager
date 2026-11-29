@@ -31,7 +31,7 @@ $installRoot = Join-Path $testRoot "installed"
 $uninstallerPath = $null
 
 function Invoke-PackagedSmoke {
-    param([Parameter(Mandatory = $true)][string]$ExecutablePath)
+    param([Parameter(Mandatory = $true)][string]$ExecutablePath, [ValidateSet("auto", "manual")][string]$UpdateMode)
 
     if (-not (Test-Path -LiteralPath $ExecutablePath -PathType Leaf)) {
         throw "Packaged Electron executable is missing: $ExecutablePath"
@@ -44,7 +44,7 @@ function Invoke-PackagedSmoke {
         $env:CACHE_MANAGER_DOTNET_PATH = Join-Path $testRoot "must-not-run-dotnet.exe"
         $startParameters = @{
             FilePath = $ExecutablePath
-            ArgumentList = "--smoke-test"
+            ArgumentList = @("--smoke-test", "--expect-update-mode=$UpdateMode")
             WindowStyle = "Hidden"
             Wait = $true
             PassThru = $true
@@ -63,7 +63,7 @@ function Invoke-PackagedSmoke {
 try {
     New-Item -ItemType Directory -Path $portableRoot -Force | Out-Null
     Expand-Archive -LiteralPath $archivePath -DestinationPath $portableRoot
-    Invoke-PackagedSmoke (Join-Path $portableRoot "哔哩哔哩本地缓存管理器.exe")
+    Invoke-PackagedSmoke (Join-Path $portableRoot "哔哩哔哩本地缓存管理器.exe") -UpdateMode manual
     $hostTestArgs = @(if ($TestMediaExport) { '--export' })
     node (Join-Path $PSScriptRoot "test-windows-published-host-paths.mjs") (Join-Path $portableRoot "resources/host/BiliBiliLocalCacheManager.Desktop.Host.exe") @hostTestArgs
     if ($LASTEXITCODE -ne 0) { throw "Packaged Windows Host long-path test failed ($LASTEXITCODE)." }
@@ -85,7 +85,7 @@ try {
         throw "Expected exactly one NSIS uninstaller, found $($uninstallers.Count)."
     }
     $uninstallerPath = $uninstallers[0].FullName
-    Invoke-PackagedSmoke (Join-Path $installRoot "哔哩哔哩本地缓存管理器.exe")
+    Invoke-PackagedSmoke (Join-Path $installRoot "哔哩哔哩本地缓存管理器.exe") -UpdateMode auto
 }
 finally {
     if (-not $uninstallerPath -and (Test-Path -LiteralPath $installRoot -PathType Container)) {

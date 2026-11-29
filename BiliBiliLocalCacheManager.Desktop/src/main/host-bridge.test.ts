@@ -1,3 +1,4 @@
+import { prepareForInstall } from './app-shutdown';
 import { EventEmitter } from 'node:events';
 import { Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -400,6 +401,24 @@ describe('Host lifecycle and confirmed cancellation', () => {
     await expect(second.promise).resolves.toBe('healthy');
     await bridge.dispose();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('flushes history after install preparation and restarts the Host on demand', async () => {
+    const bridge = new DesktopHostBridge();
+    const unavailable = vi.fn();
+    bridge.on('unavailable', unavailable);
+    const history = { flush: vi.fn().mockResolvedValue(undefined) };
+    for (const fake of [createFakeHostProcess(), createFakeHostProcess()]) {
+      hostMocks.spawn.mockReturnValueOnce(fake.child);
+      const call = bridge.call('health');
+      await vi.waitFor(() => expect(fake.writes).toHaveLength(1));
+      fake.child.stdout.emit('data', JSON.stringify({ id: call.id, result: 'ok' }) + '\n');
+      await expect(call.promise).resolves.toBe('ok');
+      await prepareForInstall(bridge, history);
+      expect(fake.child.stdin.end).toHaveBeenCalledOnce();
+    }
+    expect(history.flush).toHaveBeenCalledTimes(2);
+    expect(unavailable).not.toHaveBeenCalled();
   });
 
   it('guards a queued destroy error after shutdown detaches the child', async () => {

@@ -45,6 +45,7 @@ jobs:
           echo "TAG_COMMIT=$tag_commit" >> "$GITHUB_ENV"
           gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,tagName,assets > release-state.json
           node -e 'const r=require("./release-state.json"); if(r.isDraft || !r.isPrerelease || r.tagName!==process.env.RELEASE_TAG) process.exit(1)'
+      - run: npm ci --prefix scripts --ignore-scripts
       - name: Download and validate the tested packages
         shell: bash
         run: |

@@ -375,7 +375,11 @@ if (-not $SkipElectronSmoke) {
 
 $releaseFiles = New-Object System.Collections.Generic.List[string]
 if ($isWindowsPlatform) {
-    foreach ($extension in @("exe", "zip")) {
+    $metadata = Join-Path $desktopReleasePath "latest.yml"
+    Assert-NonEmptyFile $metadata
+    Copy-Item -LiteralPath $metadata -Destination $outputPath
+    $releaseFiles.Add((Join-Path $outputPath "latest.yml"))
+    foreach ($extension in @("exe", "zip", "exe.blockmap")) {
         $desktopPackagePath = Join-Path $desktopReleasePath "BiliBiliLocalCacheManager-$Version-windows-x64.$extension"
         Assert-NonEmptyFile $desktopPackagePath
         $copiedPackage = Join-Path $outputPath ([IO.Path]::GetFileName($desktopPackagePath))
