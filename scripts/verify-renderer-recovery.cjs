@@ -18,6 +18,7 @@ const { desktop, projectRequire, createOutput, electronExecutable, electronEnvir
     await fs.access(path.join(desktop, 'dist', 'index.html'));
     const preload = path.join(fixture, 'preload.cjs');
     const entry = path.join(fixture, 'entry.cjs');
+    const updateState = { mode: 'manual', currentVersion: '0.0.0', status: 'idle' };
     await fs.writeFile(preload, `const {contextBridge}=require('electron');
 const rootFault=process.argv.includes('--fixture-root-fault');
 const settings={rootPath:${JSON.stringify(path.join(fixture, 'cache'))},rememberRootPath:true,scanOnStartup:true,includeIncomplete:false,keyword:'',splitKeywords:true,anyKeywords:false,includePartName:false,includeOwnerName:true,includeBvid:true,includeAvid:true,caseSensitive:false,matchMode:'contains',playerPreference:'system',transcodeCacheRetentionDays:30,transcodeCacheMaxSizeGigabytes:10};
@@ -28,6 +29,7 @@ contextBridge.exposeInMainWorld('cacheManager',{
  getInitialState:async()=>({settings,settingsState:{sourceSchemaVersion:2},items:rootFault?{}:[],capabilities:{trashPurge:false}}),
  getDesktopInfo:async()=>({electronVersion:'fixture',displayBackend:process.platform==='linux'?'x11':'win32'}),health:async()=>({status:'ok'}),
  cancelSearch:async()=>false,cancelCacheDetails:async()=>false,scan:async()=>page,
+ update:async()=>(${JSON.stringify(updateState)}),onUpdateChanged:()=>()=>{},
  reloadWhenIdle:async()=>false
 });`);
     await fs.writeFile(entry, `const {app,BrowserWindow}=require('electron');
@@ -78,6 +80,8 @@ app.on('window-all-closed',()=>app.quit());`);
         await failure.waitFor();
         await page.getByRole('button', { name: '设置', exact: true }).click();
         await page.locator('.settings-layout').waitFor();
+        await page.getByRole('heading', { name: '应用更新', exact: true }).waitFor();
+        await page.getByText(`当前版本 ${updateState.currentVersion}`, { exact: false }).waitFor();
       } else {
         await page.getByRole('status').filter({ hasText: '后台任务或文件选择窗口尚未结束' }).waitFor();
       }
