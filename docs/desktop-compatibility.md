@@ -1,6 +1,6 @@
 # 桌面兼容性验收清单
 
-本清单是 0.4.x 正式发布的人工验收要求。CI 的 Xvfb 检查验证包安装和 Chromium X11/Ozone 启动路径，但不能替代真实 GNOME、KDE 与 XWayland 会话。所有标签先生成公开预览 Release；真实桌面验收记录提交后，由 promote-release 自动核验必测矩阵和包 SHA-256，再将同一批安装包转正。记录格式及流程见 [验收记录说明](acceptance/README.md)。
+本清单用于记录真实桌面兼容性。CI 的 Xvfb 检查验证安装包和 Chromium 的 X11/Ozone 启动路径。真实 GNOME、KDE 与 XWayland 会话按本清单验证。正式标签通过自动构建和产物校验后直接发布为 Latest。记录格式见 [验收记录说明](acceptance/README.md)。
 
 ## 必测矩阵
 

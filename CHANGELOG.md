@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
+### Added
+
+- Check for new stable versions from Settings. The app checks only when requested.
+- Signed Windows NSIS installations support downloading and restarting to install an update after user confirmation. Windows ZIP, Linux DEB and RPM, development builds, and unsigned installers use the official GitHub release page for manual updates.
+- Release assets now include Windows update metadata and the installer blockmap. The acceptance workflow verifies both against the published release assets.
+- Publish stable version tags directly as the latest GitHub release after automated build and asset checks. Tags with prerelease suffixes continue to publish as previews.
+
 ## [0.5.0] - 2026-11-29
 
 This release is initially a public preview. Automated checks do not replace the real desktop acceptance matrix required before promotion.

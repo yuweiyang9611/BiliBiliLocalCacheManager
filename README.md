@@ -48,7 +48,7 @@ Electron 44 自带运行所需的 Chromium，不依赖系统浏览器。桌面�
 
 表中的桌面环境是兼容与发布目标；自动化覆盖范围和真实桌面会话测试的区别见“开发与验证”。
 
-每次正式发布都应按 [桌面兼容性验收清单](docs/desktop-compatibility.md) 在真实机器或完整虚拟机中记录结果；Fedora 43 至少选择 GNOME 或 KDE 之一完成整套检查。
+在真实机器或完整虚拟机上验证桌面兼容性时，按 [桌面兼容性验收清单](docs/desktop-compatibility.md) 记录结果。Fedora 43 至少选择 GNOME 或 KDE 之一完成整套检查。
 
 以下环境不在支持承诺内：原生 Wayland 会话、Alpine/musl、NixOS、Flatpak、Linux ARM64、macOS，以及上表未列出的 Linux 桌面组合。Linux 用户必须能运行 XWayland；应用会显式选择 Chromium 的 X11/Ozone 后端。
 
@@ -172,7 +172,7 @@ $env:BILIBILI_LOCAL_CACHE_MANAGER_FFMPEG_ARCHIVE_PATH = $archive
 dotnet test BiliBiliLocalCacheManager.Playback.Tests/BiliBiliLocalCacheManager.Playback.Tests.csproj --configuration Release --filter "Category=FFmpegIntegration"
 ```
 
-`.github/workflows/ci.yml` 使用最新的 .NET 11 SDK（`11.0.x`）与 Node.js 24 构建和测试 .NET/Electron，并在 Windows 2025 与 Ubuntu 24.04 runner 上分别打包、检查 Electron fuses、运行打包后自检。自检会加载真实渲染器、读取隔离设置、通过 Preload/IPC 调用内置 Host，并扫描一条临时缓存夹具。Ubuntu 24.04 还使用 Xvfb smoke 源码构建；Debian 13 与 Fedora 43 容器会分别安装实际 deb/rpm，再以 Xvfb smoke 强制 X11 路径。稳定的 `ci-required` 汇总检查只有在隐私检查、完整构建/测试/打包矩阵和发行版安装包自检全部成功时才通过。Xvfb 是独立 X11 server，这些检查不等同于真实 GNOME/KDE XWayland 会话验证。真实桌面检查仍需人工完成；转正流程会自动核验已提交的验收记录及安装包校验值，缺少必测记录时保持预览状态。
+`.github/workflows/ci.yml` 使用最新的 .NET 11 SDK（`11.0.x`）与 Node.js 24 构建和测试 .NET/Electron，并在 Windows 2025 与 Ubuntu 24.04 runner 上分别打包、检查 Electron fuses、运行打包后自检。自检会加载真实渲染器、读取隔离设置、通过 Preload/IPC 调用内置 Host，并扫描一条临时缓存夹具。Ubuntu 24.04 还使用 Xvfb smoke 源码构建。Debian 13 与 Fedora 43 容器会分别安装实际 deb/rpm，再以 Xvfb smoke 强制 X11 路径。`ci-required` 汇总检查只有在隐私检查、完整构建/测试/打包矩阵和发行版安装包自检全部成功时才通过。真实 GNOME/KDE XWayland 会话可按桌面兼容性清单单独验证。
 
 排查 .NET 测试失败时，在该次 GitHub Actions 运行的 Artifacts 中下载 `dotnet-test-results-<rid>-attempt-<n>`。各测试项目的 TRX 记录失败用例、断言和耗时。VSTest 检测到卡死并中止运行时，再查看 `Sequence_*.xml` 中标为 `Completed="False"` 的用例。报告保留 7 天。
 
@@ -197,7 +197,7 @@ dotnet test BiliBiliLocalCacheManager.Playback.Tests/BiliBiliLocalCacheManager.P
 pwsh ./scripts/build-release.ps1 -Version 0.4.0
 ```
 
-Windows Release 可加 `-RunFfmpegIntegrationTests`；`-SkipTests` 与该选项不能同时使用。产物写入 `artifacts/release/`。推送 `v0.4.0` 形式的标签会触发 `.github/workflows/release.yml`，分别生成 Windows 与 Linux 包，合并校验值并创建公开预览 GitHub Release。完成真实桌面验收后，按 [验收记录说明](docs/acceptance/README.md) 从默认分支触发 promote-release，校验同一批文件并转为正式版。带 rc/beta 等后缀的标签不能转正。
+Windows Release 可加 `-RunFfmpegIntegrationTests`，该选项与 `-SkipTests` 互斥。产物写入 `artifacts/release/`。推送 `v0.6.0` 形式的正式标签会触发 `.github/workflows/release.yml`。Windows 与 Linux 包构建完成、更新元数据校验通过并生成 SHA-256 清单后，工作流直接发布 GitHub Latest。带 `-rc.1`、`-beta.1` 等后缀的标签发布为预览版。以前以正式标签发布的预览版仍可按验收流程晋升。[验收记录说明](docs/acceptance/README.md)
 
 发布前必须同步更新 `Directory.Build.props`、`BiliBiliLocalCacheManager.Desktop/package.json` 和 `CHANGELOG.md` 中的版本信息。
 
