@@ -4,33 +4,46 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
+This release is initially a public preview. Automated checks do not replace the real desktop acceptance matrix required before promotion.
+
+### Runtime & Dependencies
+
+- Move to .NET 11 and C# 15. Target `net11.0`, install the latest .NET 11 SDK (`11.0.x`) in CI and Release, and require SDK 11 or later in release builds. The self-contained Desktop Host now ships the .NET 11 runtime.
+- Stop pinning the .NET SDK by removing `global.json`.
+- Update Desktop dependencies including Electron 44.9.1, Vite 8.3.5, `minimatch` 11.0.8 overrides, and `joi` 18.3.2 security refresh.
+
+### Added & Changed
+
 - Reject incomplete numbered fragment sets when selecting export quality. Verify compressed audio tails in open-ended MP4s and losslessly remux compatible QuickTime material before publishing.
 - Preserve explicit directory clears across restarts and session-only storage reads. Keep search text within the desktop protocol limit when editing or reading newer settings.
 - Transfer oversized trash restore selections in bounded messages and restore the confirmed set in a single operation, including Ctrl+Z.
-- Stop pinning the .NET SDK. Remove `global.json`, install the latest .NET 10 SDK in CI and Release, and accept any SDK 10 or later in release builds.
-- Move to .NET 11 and C# 15. Target `net11.0`, install the latest .NET 11 SDK (`11.0.x`) in CI and Release, and require SDK 11 or later in release builds. The self-contained Desktop Host now ships the .NET 11 runtime.
-
 - Isolate per-part identity failures during scans, report ambiguous AV directory names, and support searching the displayed AV number.
 - Select a playable candidate from the requested page, concatenate only one quality's fragments, and fall back to complete DASH media when legacy directories are empty. Validate single-file MP4 exports before publishing a batch.
 - Preserve compatible fields from newer read-only settings and load UTF-8 BOM settings. Redact request-specific cache roots before retaining diagnostic events.
 - Keep library edits when saving settings, refresh estimates when policies change, and handle pending searches and page loads across navigation. Allow an explicitly selected session directory with read-only settings.
 - Restore long trash IDs from the UI and allow paged restoration above the whole-trash purge budget. Check restore names before moving parts and budget final export names by UTF-8 bytes.
 - Compare stable release asset identities during promotion. Validate incremental benchmark samples against Host diagnostics and compare all pages.
+- Optimize large-library scans, unify file snapshots for storage overview, and accelerate Linux incremental scans while supporting Windows long-path scanning and export.
 
 ### Reliability
 
+- Harden export staging directory creation and identity guards on Windows (`NtCreateFile`) and Linux (`openat` / `mkdirat` / `inotify` / mount-ID checks), preserve staging directory names under long paths, and handle preparation-protection failures during final export validation.
+- Fix Windows long-path scan omissions, multi-candidate part scan fallbacks, final export verification failure attribution, search retries, FFmpeg version-probe timeouts, and library empty-state / current-page selection handling.
 - Keep modal focus contained, restore the invoking control, and suspend background shortcuts; expose keyboard navigation to part details across virtualized rows.
 - Refresh only AVs changed by successful local trash operations when the prior scan is complete and clean, retaining original identities for unchanged parts and invalidating old tokens. Fall back to full scans for incomplete baselines; explicit refresh always scans the whole library.
 - Validate and hash the same bounded metadata bytes in one read during part identity checks.
 - Preserve UTF-8 BOM compatibility when parsing part metadata while hashing the complete original bytes; cover capture, move and restore with a BOM regression.
 - Share operation result facts between live reports and persisted history while keeping retention limits and retry authorization separate.
 - Run portable recovery, restart-history and keyboard Electron E2E tests from project-pinned dependencies in Windows/Ubuntu CI, with isolated fixtures and failure artifacts.
-
 - Contain page rendering failures while preserving selections and in-flight task guards. Whole-renderer and initialization recovery now wait for main-process IPC calls and native dialogs to finish; unknown outcomes still require explicit verification after recovery.
 - Isolate operation-state snapshot/event reconciliation from the application component without replaying completed or uncertain tasks.
 
 ### Diagnostics
 
+- Preserve cancelled-export rollback inspection warnings in persisted task history (`needsInspection`), renderer toasts, and batch reports across restarts without misclassifying ordinary or structured cancellations.
+- Fix diagnostic ZIP creation under long filenames and strengthen credential redaction for `Authorization`, `Cookie`, and quoted secrets; fix scan issue directory attribution.
 - Preserve the latest 100 playback, export and application-trash task records for 30 days in the local profile. Show confirmed results, published output paths and bounded failure details after restart; interrupted records remain uncertain and never replay automatically. Preserve unreadable/future history files and report persistence failures without changing task results.
 - Keep explicitly confirmed cancellation distinct from unknown outcomes in persisted task history.
 - Preserve specific trash move/restore failure reasons and AV/part identities in task history across restarts, with bounded details and legacy-response fallbacks.
