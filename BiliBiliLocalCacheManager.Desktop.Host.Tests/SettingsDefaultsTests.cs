@@ -40,6 +40,42 @@ public sealed class SettingsDefaultsTests : IDisposable
         Assert.Single(Directory.GetFiles(_root));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void OversizedSavedKeywordDoesNotBlockStartupOrDiscardOtherSettings(int schemaVersion)
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "settings.json");
+        var contents = JsonSerializer.Serialize(new { SchemaVersion = schemaVersion, Keyword = new string('x', 501),
+            RootPath = _root, AnyKeywords = true });
+        File.WriteAllText(path, contents);
+        var state = new SettingsStore(path).GetState();
+
+        Assert.Empty(state.Settings.Keyword);
+        Assert.Equal(_root, state.Settings.RootPath);
+        Assert.True(state.Settings.AnyKeywords);
+        Assert.Equal(schemaVersion, state.SourceSchemaVersion);
+        Assert.Equal(schemaVersion <= 2, state.CanSave);
+        Assert.Equal(contents, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void SettingsUpdateRejectsOversizedKeywordAndPreservesDirectoryName()
+    {
+        var path = Path.Combine(_root, "settings.json");
+        var store = new SettingsStore(path);
+        var root = Path.Combine(_root, "cache ");
+        store.Update(JsonSerializer.SerializeToElement(new { rootPath = root, keyword = new string('x', 500) }));
+        Assert.Throws<Rpc.RpcException>(() =>
+            store.Update(JsonSerializer.SerializeToElement(new { keyword = new string('x', 501) })));
+        var reloaded = new SettingsStore(path).GetState().Settings;
+        Assert.Equal(500, reloaded.Keyword.Length);
+        Assert.Equal(root, reloaded.RootPath);
+    }
+
     [Fact]
     public void CurrentSettingsWithUtf8BomLoadAndRoundTrip()
     {

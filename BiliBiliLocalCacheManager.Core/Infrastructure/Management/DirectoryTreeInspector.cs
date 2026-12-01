@@ -5,7 +5,8 @@ internal static class DirectoryTreeInspector
     public static DirectoryTreeStatistics Inspect(
         string directoryPath,
         CancellationToken cancellationToken,
-        Action? activity = null)
+        Action? activity = null,
+        bool skipLinkedDescendants = false)
     {
         var directories = new Stack<DirectoryInfo>();
         directories.Push(new DirectoryInfo(directoryPath));
@@ -31,6 +32,7 @@ internal static class DirectoryTreeInspector
                 entry.Refresh();
                 if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 {
+                    if (skipLinkedDescendants) continue;
                     throw new InvalidOperationException(
                         "A managed entry contains a symbolic link or directory junction.");
                 }

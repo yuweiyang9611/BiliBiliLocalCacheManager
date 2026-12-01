@@ -194,6 +194,8 @@ public sealed partial class PlaybackArtifactStore : IPlaybackArtifactStore
     {
         var builder = new StringBuilder();
         builder.AppendLine(ArtifactProfile);
+        if (plan.MaterialKind is CachePlaybackMaterialKind.OrderedPair or CachePlaybackMaterialKind.SingleFile)
+            builder.AppendLine("verified-concat-all-streams-v1");
         builder.AppendLine(plan.StructureKind);
         builder.AppendLine(plan.MaterialKind.ToString());
 

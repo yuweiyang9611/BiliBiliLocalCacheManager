@@ -134,7 +134,7 @@ public sealed partial class FfmpegCoreTranscoder : IFfmpegTranscoder, IExportMed
         IReadOnlyList<string> inputFiles,
         string outputPath,
         TimeSpan expectedDuration,
-        IProgress<PlaybackPreparationProgress>? progress,
+        IProgress<PlaybackPreparationProgress> progress,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -153,33 +153,27 @@ public sealed partial class FfmpegCoreTranscoder : IFfmpegTranscoder, IExportMed
                 "ffconcat version 1.0"
             };
             var analysedDuration = TimeSpan.Zero;
-            var allDurationsKnown = true;
+            IReadOnlyList<StreamLayout>? firstLayout = null;
+            long verifiedBytes = 0;
 
             for (var index = 0; index < inputFiles.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var inputPath = inputFiles[index];
-                if (expectedDuration <= TimeSpan.Zero)
+                var analysis = await FFProbe.AnalyseAsync(inputPath, cancellationToken: cancellationToken).ConfigureAwait(false);
+                var mp4 = analysis.Format.FormatName.Split(',').Contains("mp4", StringComparer.OrdinalIgnoreCase);
+                using var input = File.OpenRead(inputPath);
+                if (mp4) ValidateMp4Boxes(input, cancellationToken);
+                var layout = await VerifyMediaPacketsAsync(inputPath, mp4, progress, cancellationToken, verifiedBytes)
+                    .ConfigureAwait(false);
+                if (firstLayout is not null && !firstLayout.SequenceEqual(layout))
                 {
-                    tracker.Report(
-                        $"\u6b63\u5728\u5206\u6790\u5a92\u4f53\u5206\u7247 {index + 1}/{inputFiles.Count}",
-                        percentage: null);
-
-                    var analysis = await FFProbe.AnalyseAsync(
-                            inputPath,
-                            cancellationToken: cancellationToken)
-                        .ConfigureAwait(false);
-                    tracker.Report("Media part analysed", (index + 1) * 100d / inputFiles.Count, "probe");
-                    if (analysis.Duration > TimeSpan.Zero)
-                    {
-                        analysedDuration += analysis.Duration;
-                    }
-                    else
-                    {
-                        allDurationsKnown = false;
-                    }
+                    throw new InvalidDataException($"Media fragment {index + 1} has incompatible streams for concatenation.");
                 }
-
+                firstLayout ??= layout;
+                verifiedBytes += input.Length;
+                analysedDuration += analysis.Duration;
+                tracker.Report("Media part verified", (index + 1) * 100d / inputFiles.Count, "probe");
                 manifestLines.Add(FormatConcatFileEntry(inputPath));
             }
 
@@ -193,17 +187,13 @@ public sealed partial class FfmpegCoreTranscoder : IFfmpegTranscoder, IExportMed
 
             const string concatStage = "\u6b63\u5728\u5408\u5e76\u5a92\u4f53\u5206\u7247";
             tracker.Report(concatStage, 0d);
-            var totalDuration = !allDurationsKnown && expectedDuration > TimeSpan.Zero
-                ? expectedDuration
-                : analysedDuration > TimeSpan.Zero
-                    ? analysedDuration
-                    : expectedDuration;
+            var totalDuration = expectedDuration > TimeSpan.Zero ? expectedDuration : analysedDuration;
 
             var processor = FFMpegArguments
                 .FromFileInput(manifestPath, true, options => options
                     .WithCustomArgument("-f concat")
                     .WithCustomArgument("-safe 0"))
-                .OutputToFile(outputPath, true, options => options.CopyChannel());
+                .OutputToFile(outputPath, true, options => options.WithCustomArgument("-xerror -map 0 -c copy"));
 
             processor.NotifyOnProgress(time => tracker.ReportTime(concatStage, time, "concat", totalDuration));
 

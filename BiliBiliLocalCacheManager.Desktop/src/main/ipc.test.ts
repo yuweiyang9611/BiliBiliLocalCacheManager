@@ -256,6 +256,29 @@ describe('IPC cancellable request tracking', () => {
     expect(await invoke(channels.cancel, event)).toBe(false);
   });
 
+  it.each(['resolve', 'reject'] as const)('ends reported inspection progress on %s for the owning request', async outcome => {
+    const fake = createDeferredBridge();
+    unregister = registerIpc(fake.bridge, () => null);
+    const owner = trustedEvent(901);
+    const result = invoke(channels.storageGet, owner, '');
+    const { id } = fake.calls[0];
+    const progress = { requestId: id, operation: 'storage.get', stage: 'measuring' };
+    fake.bridge.emit('event', 'progress', progress);
+    expect(owner.sender.send).toHaveBeenCalledWith(channels.progress, progress);
+    if (outcome === 'resolve') {
+      fake.pending.get(id)!.resolve({
+        originalCache: { bytes: 0, itemCount: 0 }, transcodeCache: { bytes: 0, itemCount: 0 },
+        trash: { bytes: 0, itemCount: 0 }, totalBytes: 0,
+      });
+      await result;
+    } else {
+      const rejected = expect(result).rejects.toThrow('cancelled');
+      fake.pending.get(id)!.reject(new Error('cancelled'));
+      await rejected;
+    }
+    expect(owner.sender.send).toHaveBeenLastCalledWith(channels.progress, { requestId: id, finished: true });
+  });
+
   it('cancels every tracked long-running Host call when webContents is destroyed', async () => {
     const fake = createDeferredBridge();
     unregister = registerIpc(fake.bridge, () => null);
@@ -376,7 +399,7 @@ describe('IPC Host contract wiring', () => {
     const response = validScanResult({ offset: 40, pageSize: 20, totalItems: 41 });
     const fake = createImmediateBridge({ scan: response });
     unregister = registerIpc(fake.bridge, () => null);
-    const rootPath = path.resolve('paged-cache');
+    const rootPath = path.resolve('paged-cache') + ' ';
 
     const result = await invoke(channels.scan, trustedEvent(16), {
       rootPath,

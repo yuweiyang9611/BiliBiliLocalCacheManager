@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Validate every entry in a confirmed Windows trash snapshot before permanent deletion. Restore videos and parts containing nested links without traversing those links.
+- Preserve undo for entries that remain in the trash after a manual restore or purge.
+- Verify each media fragment before joining it, preserve additional audio tracks, and exclude previous export batches from source discovery.
+- Preserve trailing spaces in selected cache and export paths. Large Linux exports now recheck staged file identities before publication with a bounded number of open files.
+- Load existing settings with an oversized search keyword and preserve the other preferences. Clear the storage measurement progress indicator when its request finishes.
+
 ## [0.6.2] - 2026-11-29
 
 ### Added

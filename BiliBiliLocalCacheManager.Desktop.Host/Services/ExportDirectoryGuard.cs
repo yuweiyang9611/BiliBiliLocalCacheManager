@@ -96,23 +96,11 @@ internal sealed partial class ExportDirectoryGuard : IDisposable
             return $"{identity.Volume}:{identity.Low}:{identity.High}";
         }
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Export directory identity requires Windows or Linux.");
-        var buffer = Marshal.AllocHGlobal(256);
-        try
-        {
-            // Match the fixed Linux statx UAPI layout used by cache part identity checks.
-            var result = handle is null
-                ? Statx(-100, path, 0x100, 0x901, buffer)
-                : StatxByHandle(handle, "", 0x1000, 0x901, buffer); // AT_EMPTY_PATH
-            if (result != 0)
-                throw new IOException($"Cannot identify export directory (errno {Marshal.GetLastPInvokeError()}).");
-            var mask = Marshal.ReadInt32(buffer);
-            if ((mask & 0x101) != 0x101 || (Marshal.ReadInt16(buffer, 28) & 0xf000) != 0x4000)
-                throw new IOException("Export directory has no physical identity.");
-            return $"{Marshal.ReadInt32(buffer, 136)}:{Marshal.ReadInt32(buffer, 140)}:{Marshal.ReadInt64(buffer, 32)}:" +
-                ((mask & 0x800) != 0 ? $"{Marshal.ReadInt64(buffer, 80)}:{Marshal.ReadInt32(buffer, 88)}" : "0:0");
-        }
-        catch (EntryPointNotFoundException exception) { throw new IOException("Cannot safely identify export directories on this system.", exception); }
-        finally { Marshal.FreeHGlobal(buffer); }
+        var stat = ReadLinuxStat(path, handle, 0x901); // type, inode, optional birth time
+        if ((stat.Mask & 0x101) != 0x101 || (stat.Mode & 0xf000) != 0x4000)
+            throw new IOException("Export directory has no physical identity.");
+        return $"{stat.DeviceMajor}:{stat.DeviceMinor}:{stat.Inode}:" +
+            ((stat.Mask & 0x800) != 0 ? $"{stat.BirthSeconds}:{stat.BirthNanoseconds}" : "0:0");
     }
 
     public void Dispose() => _lease.Dispose();
@@ -129,9 +117,4 @@ internal sealed partial class ExportDirectoryGuard : IDisposable
     [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetAttributes(SafeFileHandle handle, int infoClass, out AttributeInfo information, uint size);
-    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
-    private static extern int Statx(int directory, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, uint mask, IntPtr buffer);
-
-    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
-    private static extern int StatxByHandle(SafeFileHandle directory, string path, int flags, uint mask, IntPtr buffer);
 }

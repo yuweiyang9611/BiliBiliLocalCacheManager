@@ -49,7 +49,7 @@ it('isolates progress updates from the table render tree', () => {
   } as Pick<CacheManagerApi, 'onProgress'> });
   const rendered = vi.fn();
   render(<><Profiler id="table" onRender={rendered}><VirtualizedCacheTable items={[]} selectedIds={new Set()} setSelectedIds={vi.fn()}
-    focusedId={null} focus={vi.fn()} busy={false} play={vi.fn()} /></Profiler><OperationProgress revision={0} /></>);
+    focusedId={null} focus={vi.fn()} busy={false} play={vi.fn()} /></Profiler><OperationProgress /></>);
   rendered.mockClear();
   act(() => { for (let n = 0; n < 50; n++) report({ requestId: 'scan-1', operation: 'scan', stage: 'scan', percentage: n }); });
   expect(rendered).not.toHaveBeenCalled();

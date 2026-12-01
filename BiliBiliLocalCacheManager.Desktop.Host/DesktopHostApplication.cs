@@ -115,7 +115,7 @@ internal sealed partial class DesktopHostApplication
         CancellationToken cancellationToken)
     {
         var requestRoot = parameters.TryGetPropertyIgnoreCase("rootPath", out var root) && root.ValueKind == JsonValueKind.String
-            ? root.GetString()?.Trim() : null;
+            ? root.GetString() : null;
         string? indexedRoot;
         lock (_stateSync) { indexedRoot = _currentRoot; }
         using var diagnosticScope = _eventRecorder.WithCacheRoots(requestRoot, indexedRoot, _settingsStore.GetState().Settings.RootPath);
@@ -359,7 +359,7 @@ internal sealed partial class DesktopHostApplication
         if (Directory.Exists(requestedOutputPath))
         {
             parent = requestedOutputPath;
-            baseName = "cache-export";
+            baseName = CacheStorageLayout.ExportBatchDirectoryName;
         }
         else
         {
@@ -368,7 +368,7 @@ internal sealed partial class DesktopHostApplication
             baseName = Path.GetFileNameWithoutExtension(requestedOutputPath);
             if (string.IsNullOrWhiteSpace(baseName))
             {
-                baseName = "cache-export";
+                baseName = CacheStorageLayout.ExportBatchDirectoryName;
             }
         }
 
@@ -472,7 +472,7 @@ internal sealed partial class DesktopHostApplication
 
     private string ResolveRequiredRoot(JsonElement parameters, DesktopSettings settings)
     {
-        var rawRoot = parameters.OptionalString("rootPath") ?? settings.RootPath;
+        var rawRoot = parameters.OptionalString("rootPath", trim: false) ?? settings.RootPath;
         if (string.IsNullOrWhiteSpace(rawRoot))
         {
             throw new RpcException(
@@ -494,7 +494,7 @@ internal sealed partial class DesktopHostApplication
 
     private static string ResolveExplicitRequiredRoot(JsonElement parameters)
     {
-        var root = Path.GetFullPath(parameters.RequireString("rootPath"));
+        var root = Path.GetFullPath(parameters.RequireString("rootPath", trim: false));
         if (!Directory.Exists(root))
         {
             throw new RpcException(

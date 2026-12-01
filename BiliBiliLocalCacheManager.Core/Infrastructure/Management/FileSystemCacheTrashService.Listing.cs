@@ -88,7 +88,9 @@ public sealed partial class FileSystemCacheTrashService
                         allowPendingPurge: true);
                 }
 
-                var inspection = InspectDirectoryTree(path, cancellationToken);
+                // Restore renames the entry intact. Its displayed size counts physical files
+                // inside the entry without traversing links to content elsewhere.
+                var inspection = DirectoryTreeInspector.Inspect(path, cancellationToken, skipLinkedDescendants: true);
                 var partMetadata = pendingPurge ? null : ReadPartMetadata(path);
                 if (partMetadata is not null)
                 {

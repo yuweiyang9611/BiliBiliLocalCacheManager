@@ -8,6 +8,8 @@ namespace BiliBiliLocalCacheManager.Desktop.Host.Services;
 
 internal sealed class SettingsStore
 {
+    private const int MaximumKeywordLength = 500;
+    private const int MaximumRootPathLength = 32_768;
     private static readonly JsonSerializerOptions FileSerializerOptions = new()
     {
         WriteIndented = true,
@@ -108,7 +110,7 @@ internal sealed class SettingsStore
                 settings.ScanOnStartup = false;
             }
 
-            Normalize(settings);
+            NormalizeLoadedSettings(settings);
             Validate(settings);
             settings.SchemaVersion = DesktopSettings.CurrentSchemaVersion;
             return new SettingsState(
@@ -147,11 +149,16 @@ internal sealed class SettingsStore
             settings.TranscodeCacheRetentionDays = defaults.TranscodeCacheRetentionDays;
         if (!PlaybackArtifactCleanupOptions.IsValidMaxSizeGigabytes(settings.TranscodeCacheMaxSizeGigabytes))
             settings.TranscodeCacheMaxSizeGigabytes = defaults.TranscodeCacheMaxSizeGigabytes;
-        Normalize(settings);
-        // A future string field may be readable as JSON but exceed the desktop v3 wire limit.
-        if (settings.Keyword.Length > 500) settings.Keyword = defaults.Keyword;
-        if (settings.RootPath.Length > 32_768) settings.RootPath = defaults.RootPath;
+        NormalizeLoadedSettings(settings);
         return settings;
+    }
+
+    private static void NormalizeLoadedSettings(DesktopSettings settings)
+    {
+        Normalize(settings);
+        // Ignore only the field that cannot be represented in the desktop protocol.
+        if (settings.Keyword.Length > MaximumKeywordLength) settings.Keyword = string.Empty;
+        if (settings.RootPath.Length > MaximumRootPathLength) settings.RootPath = string.Empty;
     }
 
     private static void PreservePersistedDefaults(DesktopSettings settings, JsonElement persisted)
@@ -227,7 +234,7 @@ internal sealed class SettingsStore
             patch = nested;
         }
 
-        settings.RootPath = patch.OptionalString("rootPath", preserveEmpty: true) ?? settings.RootPath;
+        settings.RootPath = patch.OptionalString("rootPath", preserveEmpty: true, trim: false) ?? settings.RootPath;
         settings.RememberRootPath =
             patch.OptionalBoolean("rememberRootPath") ?? settings.RememberRootPath;
         settings.ScanOnStartup =
@@ -264,7 +271,7 @@ internal sealed class SettingsStore
 
     private static void Normalize(DesktopSettings settings)
     {
-        settings.RootPath = settings.RootPath?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(settings.RootPath)) settings.RootPath = string.Empty;
         settings.Keyword ??= string.Empty;
         if (!settings.RememberRootPath)
         {
@@ -304,6 +311,9 @@ internal sealed class SettingsStore
 
     private static void Validate(DesktopSettings settings)
     {
+        if (settings.Keyword.Length > MaximumKeywordLength || settings.RootPath.Length > MaximumRootPathLength)
+            throw new RpcException("invalid_params", "The search keyword or root path exceeds the desktop length limit.");
+
         if (!settings.RememberRootPath &&
             (!string.IsNullOrEmpty(settings.RootPath) || settings.ScanOnStartup))
         {

@@ -84,6 +84,19 @@ public sealed class PlaybackLayoutRegressionTests
     }
 
     [Theory]
+    [InlineData("cache-export")]
+    [InlineData("cache-export (2)")]
+    [InlineData(".cache-export (2).0123456789abcdef0123456789abcdef.staging")]
+    public void LegacyLayout_RetainsNestedFragmentsAndIgnoresExportBatches(string batch)
+    {
+        using var fixture = new CacheDirectoryFixture("1");
+        const string quality = "lua.mp4.bapi.80";
+        fixture.WriteFile(Path.Combine(quality, "parts", "0.mp4"), 32);
+        fixture.WriteFile(Path.Combine(quality, "exports", batch, "Fixture_AV100", "P001_Part.mp4"), 32);
+        Assert.Equal("0.mp4", Path.GetFileName(Assert.Single(fixture.BuildPlan().MediaFiles)));
+    }
+
+    [Theory]
     [InlineData(".mp4", "1", 0)]
     [InlineData(".blv", "2", 16)]
     [InlineData(".mp4", "00", 16)]

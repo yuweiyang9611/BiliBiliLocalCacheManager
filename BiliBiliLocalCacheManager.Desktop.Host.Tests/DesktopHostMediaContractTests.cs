@@ -173,6 +173,68 @@ public sealed partial class DesktopHostContractTests
     }
 
     [Fact]
+    public async Task LinuxExportKeepsStagedFileDescriptorsBounded()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var workspace = new HostTestWorkspace();
+        const int parts = 272;
+        workspace.CreateCache(101, "Clip", parts);
+        var destination = Directory.CreateDirectory(Path.Combine(workspace.Root, "exports")).FullName;
+        var application = workspace.CreateCopyExportApplication();
+        var openOutputs = -1;
+        application.ProgressReported += (_, progress) =>
+        {
+            if (progress.Current != parts * 2 || progress.Phase != "final-output-verify") return;
+            openOutputs = Directory.EnumerateFiles("/proc/self/fd").Select(fd => new FileInfo(fd).LinkTarget)
+                .Count(path => path is not null && path.StartsWith(destination + "/", StringComparison.Ordinal) &&
+                    path.EndsWith(".mp4", StringComparison.Ordinal));
+        };
+        var result = await DispatchAsync(application, "export", JsonSerializer.Serialize(new { rootPath = workspace.CacheRoot,
+            outputPath = destination, targets = new[] { new { avid = "101" } } }));
+        Assert.Equal(parts, result.GetProperty("exportedCount").GetInt32());
+        Assert.InRange(openOutputs, 1, 3);
+    }
+
+    [Fact]
+    public async Task LinuxExportDetectsChangesToPreviouslyVerifiedParts()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var workspace = new HostTestWorkspace();
+        workspace.CreateCache(101, "Clip", 2);
+        var destination = Directory.CreateDirectory(Path.Combine(workspace.Root, "exports")).FullName;
+        var application = workspace.CreateCopyExportApplication();
+        application.ProgressReported += (_, progress) =>
+        {
+            if (progress.Current != 4 || progress.Phase != "final-output-verify") return;
+            var first = Directory.EnumerateFiles(destination, "P001_*.mp4", SearchOption.AllDirectories).Single();
+            File.AppendAllText(first, "changed");
+        };
+        var result = await DispatchAsync(application, "export", JsonSerializer.Serialize(new { rootPath = workspace.CacheRoot,
+            outputPath = destination, targets = new[] { new { avid = "101" } } }));
+        Assert.False(result.GetProperty("published").GetBoolean());
+        Assert.Equal(1, Assert.Single(result.GetProperty("failures").EnumerateArray()).GetProperty("pageIndex").GetInt32());
+        Assert.Empty(Directory.EnumerateFileSystemEntries(destination));
+    }
+
+    [Fact]
+    public async Task LinuxExportPreservesSpacesInSelectedRootAndDestination()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var workspace = new HostTestWorkspace();
+        workspace.CreateCache(101, "Selected");
+        var selectedRoot = workspace.CacheRoot + " ";
+        Directory.Move(workspace.CacheRoot, selectedRoot);
+        workspace.CreateCache(202, "Other");
+        var other = Directory.CreateDirectory(Path.Combine(workspace.Root, "exports")).FullName;
+        var selected = Directory.CreateDirectory(other + " ").FullName;
+        var result = await DispatchAsync(workspace.CreateCopyExportApplication(), "export",
+            JsonSerializer.Serialize(new { rootPath = selectedRoot, outputPath = selected, targets = new[] { new { avid = "101" } } }));
+        Assert.True(result.GetProperty("published").GetBoolean(), result.ToString());
+        Assert.Equal(Path.Combine(selected, "cache-export"), result.GetProperty("outputPath").GetString());
+        Assert.Empty(Directory.EnumerateFileSystemEntries(other));
+    }
+
+    [Fact]
     public async Task Export_CancellationAfterStagingCleansOnlyTheNewBatch()
     {
         using var workspace = new HostTestWorkspace();

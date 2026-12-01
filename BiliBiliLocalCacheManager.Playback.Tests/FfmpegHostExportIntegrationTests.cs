@@ -121,6 +121,80 @@ public sealed class FfmpegHostExportIntegrationTests(FfmpegIntegrationFixture fi
         Assert.Equal("cache-export", Path.GetFileName(Assert.Single(Directory.EnumerateFileSystemEntries(destination))));
     }
 
+    [FfmpegIntegrationFact]
+    [Trait("Category", "FFmpegIntegration")]
+    public async Task Export_RejectsUnreadableOrTruncatedLaterFragments()
+    {
+        using var workspace = fixture.CreateWorkspace();
+        var root = Path.Combine(workspace.RootDirectory, "cache");
+        var destination = Directory.CreateDirectory(Path.Combine(workspace.RootDirectory, "export")).FullName;
+        var quality = Directory.CreateDirectory(Path.Combine(Segment(root, 101, "1", 1), "lua.mp4.bapi.80")).FullName;
+        var first = Path.Combine(quality, "0.mp4");
+        var second = Path.Combine(quality, "1.mp4");
+        fixture.RunFfmpeg("-i", workspace.VideoPath, "-movflags", "+faststart", "-c", "copy", first);
+        File.WriteAllText(second, "damaged");
+        var truncated = FfmpegIntegrationFixture.WriteOpenEndedMediaBox(first)[..fixture.GetPacketOffsets(first)[^2]];
+        foreach (var content in new[] { File.ReadAllBytes(second), truncated })
+        {
+            File.WriteAllBytes(second, content);
+            var result = await Export(workspace, "101", [1]);
+            Assert.False(result.GetProperty("published").GetBoolean(), result.ToString());
+            Assert.Equal(0, result.GetProperty("exportedCount").GetInt32());
+            Assert.Equal(1, Assert.Single(result.GetProperty("failures").EnumerateArray()).GetProperty("pageIndex").GetInt32());
+            Assert.Empty(Directory.EnumerateFileSystemEntries(destination));
+        }
+    }
+
+    [FfmpegIntegrationFact]
+    [Trait("Category", "FFmpegIntegration")]
+    public async Task Export_LegacyFlvFragmentsPreserveAudioAndRejectTruncatedPackets()
+    {
+        using var workspace = fixture.CreateWorkspace();
+        var root = Path.Combine(workspace.RootDirectory, "cache");
+        Directory.CreateDirectory(Path.Combine(workspace.RootDirectory, "export"));
+        var quality = Directory.CreateDirectory(Path.Combine(Segment(root, 101, "1", 1), "lua.flv.bili2api.80")).FullName;
+        var first = Path.Combine(quality, "0.blv");
+        var second = Path.Combine(quality, "1.blv");
+        fixture.RunFfmpeg("-i", workspace.AacAudioPath, "-map", "0:a", "-c", "copy", "-f", "flv", first);
+        File.Copy(first, second);
+        var success = await Export(workspace, "101", [1]);
+        Assert.True(success.GetProperty("published").GetBoolean(), success.ToString());
+        var packets = fixture.GetPacketHashes(first, "a:0");
+        var output = Path.Combine(success.GetProperty("outputPath").GetString()!, "Fixture_AV101", "P001_Part 1.mp4");
+        Assert.NotEmpty(packets);
+        Assert.Equal(packets.Concat(packets), fixture.GetPacketHashes(output, "a:0"));
+
+        File.WriteAllBytes(second, File.ReadAllBytes(second)[..^32]);
+        var failure = await Export(workspace, "101", [1]);
+        Assert.False(failure.GetProperty("published").GetBoolean(), failure.ToString());
+        Assert.Equal(1, Assert.Single(failure.GetProperty("failures").EnumerateArray()).GetProperty("pageIndex").GetInt32());
+    }
+
+    [FfmpegIntegrationFact]
+    [Trait("Category", "FFmpegIntegration")]
+    public async Task Export_InSourceQualityDirectoryPreservesAllTracksAndNeverIncludesPreviousExports()
+    {
+        using var workspace = fixture.CreateWorkspace();
+        var root = Path.Combine(workspace.RootDirectory, "cache");
+        var quality = Directory.CreateDirectory(Path.Combine(Segment(root, 101, "1", 1), "lua.mp4.bapi.80")).FullName;
+        var first = Path.Combine(quality, "0.mp4");
+        fixture.RunFfmpeg("-i", workspace.VideoPath, "-i", workspace.AacAudioPath, "-i", workspace.Mp3AudioPath,
+            "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c", "copy", first);
+        File.Copy(first, Path.Combine(quality, "1.mp4"));
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var result = await Export(workspace, "101", [1], destination: quality);
+            Assert.True(result.GetProperty("published").GetBoolean(), result.ToString());
+            var output = Path.Combine(result.GetProperty("outputPath").GetString()!, "Fixture_AV101", "P001_Part 1.mp4");
+            foreach (var stream in new[] { "v:0", "a:0", "a:1" })
+            {
+                var packets = fixture.GetPacketHashes(first, stream);
+                Assert.NotEmpty(packets);
+                Assert.Equal(packets.Concat(packets), fixture.GetPacketHashes(output, stream));
+            }
+        }
+    }
+
     private static string Segment(string cacheRoot, long avid, string name, int page)
     {
         var path = Directory.CreateDirectory(Path.Combine(cacheRoot, avid.ToString(), name)).FullName;
@@ -133,7 +207,7 @@ public sealed class FfmpegHostExportIntegrationTests(FfmpegIntegrationFixture fi
         return path;
     }
 
-    private static async Task<JsonElement> Export(FfmpegIntegrationWorkspace workspace, string avid, int[] pages, bool missingTools = false)
+    private static async Task<JsonElement> Export(FfmpegIntegrationWorkspace workspace, string avid, int[] pages, bool missingTools = false, string? destination = null)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -150,7 +224,7 @@ public sealed class FfmpegHostExportIntegrationTests(FfmpegIntegrationFixture fi
         {
             var request = new { id = "export", method = "export", @params = new
             {
-                rootPath = Path.Combine(workspace.RootDirectory, "cache"), outputPath = Path.Combine(workspace.RootDirectory, "export"), targets = new[] { new { avid, pageIndexes = pages } }
+                rootPath = Path.Combine(workspace.RootDirectory, "cache"), outputPath = destination ?? Path.Combine(workspace.RootDirectory, "export"), targets = new[] { new { avid, pageIndexes = pages } }
             }};
             await host.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request));
             while (await host.StandardOutput.ReadLineAsync(deadline.Token) is { } line)

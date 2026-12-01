@@ -72,7 +72,7 @@ public sealed partial class FfmpegCoreTranscoder
                 if (analysis.PrimaryVideoStream is null && analysis.PrimaryAudioStream is null)
                     throw new InvalidDataException("The MP4 contains no readable audio or video stream.");
                 if (openEndedMedia)
-                    await VerifyOpenEndedMediaPacketsAsync(path, reporter, token).ConfigureAwait(false);
+                    await VerifyMediaPacketsAsync(path, true, reporter, token).ConfigureAwait(false);
                 // MOV, MP4 and 3GP share the same demuxer alias list. Unrecognized brands
                 // (and older brandless files) must pass through the actual MP4 muxer.
                 canCopy = analysis.Format.Tags?.GetValueOrDefault("major_brand") is

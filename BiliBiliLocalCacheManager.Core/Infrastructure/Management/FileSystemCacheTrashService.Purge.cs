@@ -41,11 +41,6 @@ public sealed partial class FileSystemCacheTrashService
             trashRoot,
             "The application trash directory",
             allowDelete: true);
-        EnsureExpectedPurgeSnapshotMatches(
-            trashRoot,
-            expectedSnapshot,
-            CaptureManagedPurgeEntrySnapshot(trashRoot));
-
         var deletedCount = 0;
         var failedCount = 0;
         var skippedCount = 0;
@@ -56,10 +51,17 @@ public sealed partial class FileSystemCacheTrashService
         var protectedJournalEntryIds = new HashSet<Guid>();
         var nonRestorableTrashPaths = new List<string>();
 
-        foreach (var path in Directory.EnumerateFileSystemEntries(
-                     trashRoot,
-                     "*",
-                     SearchOption.TopDirectoryOnly))
+        IEnumerable<string> candidates = Directory.EnumerateFileSystemEntries(trashRoot);
+        if (expectedSnapshot is not null)
+        {
+            var confirmed = CaptureManagedPurgeEntrySnapshot(candidates, out skippedCount);
+            EnsureExpectedPurgeSnapshotMatches(trashRoot, expectedSnapshot, confirmed);
+            foreach (var path in confirmed)
+                ValidateConfirmedPurgeEntry(trashRoot, path, includeUntrustedLegacyEntries);
+            candidates = confirmed;
+        }
+
+        foreach (var path in candidates)
         {
             var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
             if (TryParsePurgeJournalFileName(name, out _))
@@ -263,17 +265,16 @@ public sealed partial class FileSystemCacheTrashService
     }
 
     private static IReadOnlyCollection<string> CaptureManagedPurgeEntrySnapshot(
-        string trashRoot)
+        IEnumerable<string> candidates, out int skippedCount)
     {
         var paths = new List<string>();
-        foreach (var path in Directory.EnumerateFileSystemEntries(
-                     trashRoot,
-                     "*",
-                     SearchOption.TopDirectoryOnly))
+        skippedCount = 0;
+        foreach (var path in candidates)
         {
             var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
             if (!TryParseManagedTrashEntryName(name, out _))
             {
+                if (!TryParsePurgeJournalFileName(name, out _)) skippedCount++;
                 continue;
             }
 
@@ -283,6 +284,7 @@ public sealed partial class FileSystemCacheTrashService
                 if (!attributes.HasFlag(FileAttributes.Directory) ||
                     attributes.HasFlag(FileAttributes.ReparsePoint))
                 {
+                    skippedCount++;
                     continue;
                 }
             }
@@ -296,6 +298,38 @@ public sealed partial class FileSystemCacheTrashService
         }
 
         return paths;
+    }
+
+    private static void ValidateConfirmedPurgeEntry(string trashRoot, string path, bool includeUntrustedLegacyEntries)
+    {
+        try
+        {
+            if (!TryParseManagedTrashEntryName(Path.GetFileName(path), out var identity))
+                throw new InvalidDataException("无法识别回收站条目。");
+            using var lease = OpenPhysicalDirectoryLease(path, "The confirmed trash entry", allowDelete: true);
+            var journal = ReadPurgeJournalState(trashRoot, path);
+            if (journal is not null)
+            {
+                EnsurePurgeJournalMatchesPhysicalEntry(journal.Journal, lease, "The confirmed trash entry");
+                EnsurePurgeJournalMatchesInternalState(path, journal.Journal);
+            }
+            else
+            {
+                _ = GetPhysicalDirectoryIdentity(lease, "The confirmed trash entry");
+                if (IsEmptyVersionedTrashEntry(path, identity)) return;
+                var marker = ReadPurgeMarker(path, identity);
+                try { ValidateTrashIdentityMetadata(path, identity, marker, allowPendingPurge: true); }
+                catch (UntrustedTrashEntryException) when (includeUntrustedLegacyEntries && identity.SchemaVersion == 0)
+                {
+                    // The caller explicitly permits adopting this legacy entry during deletion.
+                }
+            }
+            InspectDirectoryTree(path, CancellationToken.None);
+        }
+        catch (Exception ex) when (IsPurgeFailure(ex) || ex is JsonException)
+        {
+            throw new InvalidDataException($"回收站整批校验失败，尚未开始永久清理。{Path.GetFileName(path)}：{ex.Message}", ex);
+        }
     }
 
     private static void EnsureExpectedPurgeSnapshotMatches(
@@ -412,34 +446,25 @@ public sealed partial class FileSystemCacheTrashService
         Action? activity = null)
         => DirectoryTreeInspector.Inspect(directoryPath, cancellationToken, activity);
 
+    private static bool IsEmptyVersionedTrashEntry(string path, TrashEntryNameIdentity identity) =>
+        identity.SchemaVersion is CurrentMetadataSchemaVersion or PartMetadataSchemaVersion &&
+        !Directory.EnumerateFileSystemEntries(path).Any();
+
     private static bool TryFinalizeEmptyVersionedTrashEntry(
         string trashRoot,
         string directoryPath,
         TrashEntryNameIdentity entryIdentity,
         PurgeDeletionProgress progress)
     {
-        if (entryIdentity.SchemaVersion is not (CurrentMetadataSchemaVersion or PartMetadataSchemaVersion))
-        {
-            return false;
-        }
-
         using var directoryLease = OpenPhysicalDirectoryLease(
             directoryPath,
             "An interrupted managed trash entry",
             allowDelete: true);
-        foreach (var _ in Directory.EnumerateFileSystemEntries(
-                     directoryPath,
-                     "*",
-                     SearchOption.TopDirectoryOnly))
+        if (!IsEmptyVersionedTrashEntry(directoryPath, entryIdentity) ||
+            ReadPurgeJournalState(trashRoot, directoryPath) is not null)
         {
             return false;
         }
-        if (ReadPurgeJournalState(trashRoot, directoryPath) is not null)
-        {
-            return false;
-        }
-
-
         MarkHandleForDeletion(directoryLease, "An interrupted managed trash entry");
         progress.MarkMutation();
         return true;
