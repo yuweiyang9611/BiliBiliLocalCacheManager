@@ -232,6 +232,8 @@ export interface HostProgress {
   message?: string;
 }
 
+export type ProgressEvent = HostProgress | { requestId: string; finished: true };
+
 export interface DesktopInfo {
   appVersion: string;
   electronVersion: string;
@@ -280,7 +282,7 @@ export interface CacheManagerApi {
   exportMedia(rootPath: string, targets: SelectionTarget[], suggestedName: string, includeIncomplete: boolean, confirmation?: ExportConfirmation, indexToken?: string): Promise<ExportBatchResult | null>;
   exportDiagnostics(suggestedName: string, rootPath?: string): Promise<{ outputPath: string } | null>;
   getDesktopInfo(): Promise<DesktopInfo>;
-  onProgress(listener: (progress: HostProgress) => void): () => void;
+  onProgress(listener: (progress: ProgressEvent) => void): () => void;
   onHostUnavailable(listener: (message: string) => void): () => void;
 }
 

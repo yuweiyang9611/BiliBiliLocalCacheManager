@@ -110,7 +110,6 @@ export function App() {
   const [startupScanStatus, setStartupScanStatus] = useState<StartupScanStatus>('not-required');
   const [startupScanCount, setStartupScanCount] = useState(0);
   const [bootstrapError, setBootstrapError] = useState('');
-  const [progressRevision, resetProgress] = useState(0);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
@@ -128,7 +127,7 @@ export function App() {
   const operationInFlight = useRef(true);
   const allowReadOnly = useRef(false);
   const detailsRevision = useRef(0);
-  const activeRootPath = settings.rootPath.trim();
+  const activeRootPath = settings.rootPath;
   const storageKey = JSON.stringify([activeRootPath, settings.transcodeCacheRetentionDays, settings.transcodeCacheMaxSizeGigabytes]);
   const activeStorageKey = useRef(storageKey);
   useLayoutEffect(() => { activeStorageKey.current = storageKey; }, [storageKey]);
@@ -249,7 +248,6 @@ export function App() {
       operationInFlight.current = false;
       allowReadOnly.current = false;
       setBusy(null);
-      resetProgress(value => value + 1);
       resumePendingSearch.current();
     }
   }, [invalidateIndex, notify]);
@@ -337,7 +335,7 @@ export function App() {
         setDesktop(info);
         notify('success', 'Desktop Host 已连接。');
 
-        const legacyRootPath = loadedSettings.rootPath.trim();
+        const legacyRootPath = loadedSettings.rootPath;
         const requiresLegacyChoice = legacyRootPath.length > 0
           && typeof initial.settingsState.sourceSchemaVersion === 'number'
           && initial.settingsState.sourceSchemaVersion < 2;
@@ -381,7 +379,6 @@ export function App() {
         if (disposed) return;
         operationInFlight.current = false;
         setBusy(null);
-        resetProgress(value => value + 1);
         setInitialized(true);
         resumePendingSearch.current();
       }
@@ -449,17 +446,16 @@ export function App() {
     const completed = await run('正在验证缓存目录…', async () => {
       const rootPath = await cacheManager.chooseRootDirectory(settings.rootPath);
       if (!rootPath) return null;
-      const normalizedRootPath = rootPath.trim();
       const result = await cacheManager.scan({
-        rootPath: normalizedRootPath,
+        rootPath,
         includeIncomplete: settings.includeIncomplete,
         persistSettings: false,
         offset: 0,
         pageSize: DEFAULT_CACHE_PAGE_SIZE,
       });
       invalidateIndex();
-      const saved = await persistSettings({ rootPath: normalizedRootPath, includeIncomplete: settings.includeIncomplete });
-      return { result, rootPath: saved?.rememberRootPath ? saved.rootPath : normalizedRootPath, saved };
+      const saved = await persistSettings({ rootPath, includeIncomplete: settings.includeIncomplete });
+      return { result, rootPath: saved?.rememberRootPath ? saved.rootPath : rootPath, saved };
     });
     if (!completed) return;
     setSettings(current => ({ ...(completed.saved ?? current), ...libraryEdits.current, rootPath: completed.rootPath }));
@@ -733,24 +729,17 @@ export function App() {
     }
     const rootPath = batch.rootPath;
 
-    const completed = await run('正在撤销删除…', async () => {
-      const { result: restoreResult, scanResult } = await restoreAndRescan(rootPath, batch.entryIds, settings.includeIncomplete);
-      const restored = new Set(restoreResult.restored);
-      return {
-        restoreResult,
-        scanResult,
-        remainingEntryIds: batch.entryIds.filter(id => !restored.has(id)),
-      };
-    });
+    const completed = await run('正在撤销删除…', () => restoreAndRescan(rootPath, batch.entryIds, settings.includeIncomplete));
     if (!completed) return;
-    setUndoDeleteBatch(completed.remainingEntryIds.length ? { rootPath, entryIds: completed.remainingEntryIds } : null);
+    const restored = new Set(completed.result.restored);
+    setUndoDeleteBatch(current => removeCompletedUndoEntries(current, rootPath, restored));
     invalidateRootViews();
     if (completed.scanResult) {
       applyScanResult(rootPath, settings.includeIncomplete, completed.scanResult);
     }
-    setDiskReport({ rootPath, title: '撤销删除', failures: diskFailureDetails(completed.restoreResult) });
-    notify(diskOutcomeKind(completed.restoreResult), diskOutcomeMessage('撤销删除', completed.restoreResult.restored.length, completed.restoreResult));
-  }, [applyScanResult, restoreAndRescan, activeRootPath, invalidateIndex, invalidateRootViews, notify, refreshAfterMutation, replaceLibraryItems, reportScan, run, settings.includeIncomplete, undoDeleteBatch]);
+    setDiskReport({ rootPath, title: '撤销删除', failures: diskFailureDetails(completed.result) });
+    notify(diskOutcomeKind(completed.result), diskOutcomeMessage('撤销删除', completed.result.restored.length, completed.result));
+  }, [applyScanResult, restoreAndRescan, activeRootPath, invalidateRootViews, notify, run, settings.includeIncomplete, undoDeleteBatch]);
 
   const refreshStorage = useCallback(async (announce = true) => {
     await inspect('正在统计存储…', async () => {
@@ -955,7 +944,7 @@ export function App() {
             <Icon name="check" />已核对结果</button>}
         </section>)}
 
-        <OperationProgress revision={progressRevision} />
+        <OperationProgress />
 
         <section className="page-content">
           <RenderBoundary scope="page" key={page}>
@@ -1044,7 +1033,8 @@ export function App() {
                   ? { rootPath, value: current.value.filter((entry) => !restored.has(entry.id)) }
                   : current);
               }
-              invalidateStorage(); setSelectedTrashIds(new Set()); setUndoDeleteBatch(null);
+              setUndoDeleteBatch(current => removeCompletedUndoEntries(current, rootPath, restored));
+              invalidateStorage(); setSelectedTrashIds(new Set());
               setTrashSnapshot(null);
               setTrashState({ rootPath: null, value: [] });
               if (completed.scanResult) {
@@ -1076,6 +1066,7 @@ export function App() {
               });
               if (!completed) return;
               const purged = new Set(completed.result.purged);
+              setUndoDeleteBatch(current => removeCompletedUndoEntries(current, rootPath, purged));
               if (activeRootPathRef.current === rootPath) {
                 setTrashState((current) => current.rootPath === rootPath
                   ? { rootPath, value: current.value.filter((entry) => !purged.has(entry.id)) }
@@ -1094,17 +1085,18 @@ export function App() {
             const value = await run('正在选择缓存目录…', () => cacheManager.chooseRootDirectory(draftSettings.rootPath));
             if (value) setDraftEdits(current => ({ ...current, rootPath: value }));
           }} save={async () => {
-            const candidate = { ...draftSettings, rootPath: draftSettings.rootPath.trim() };
+            const candidateRoot = draftSettings.rootPath.trim() ? draftSettings.rootPath : '';
+            const { includeIncomplete } = draftSettings;
             const submittedLibraryEdits = libraryEdits.current;
             const patch = { ...submittedLibraryEdits, ...draftEdits };
-            if ('rootPath' in patch || patch.rememberRootPath) patch.rootPath = candidate.rootPath;
-            const rootChanged = candidate.rootPath !== activeRootPath;
-            const scanBehaviorChanged = candidate.includeIncomplete !== settings.includeIncomplete;
+            if ('rootPath' in patch || patch.rememberRootPath) patch.rootPath = candidateRoot;
+            const rootChanged = candidateRoot !== activeRootPath;
+            const scanBehaviorChanged = includeIncomplete !== settings.includeIncomplete;
             const completed = await run(rootChanged ? '正在验证并切换缓存目录…' : '正在保存设置…', async () => {
-              const scanResult = candidate.rootPath && (rootChanged || scanBehaviorChanged)
+              const scanResult = candidateRoot && (rootChanged || scanBehaviorChanged)
                 ? await cacheManager.scan({
-                  rootPath: candidate.rootPath,
-                  includeIncomplete: candidate.includeIncomplete,
+                  rootPath: candidateRoot,
+                  includeIncomplete,
                   persistSettings: false,
                   offset: 0,
                   pageSize: DEFAULT_CACHE_PAGE_SIZE,
@@ -1113,8 +1105,8 @@ export function App() {
               if (scanResult) invalidateIndex();
               const saved = await persistSettings(patch);
               if ((rootChanged || scanBehaviorChanged) && !scanResult) invalidateIndex();
-              const rootPath = saved?.rememberRootPath ? saved.rootPath : candidate.rootPath;
-              const changes = saved ? { ...saved, rootPath } : { rootPath, includeIncomplete: candidate.includeIncomplete };
+              const rootPath = saved?.rememberRootPath ? saved.rootPath : candidateRoot;
+              const changes = saved ? { ...saved, rootPath } : { rootPath, includeIncomplete };
               return { changes, scanResult, sessionOnly: !saved };
             });
             if (!completed) return;
@@ -1165,6 +1157,12 @@ export function App() {
   );
 }
 
+
+function removeCompletedUndoEntries(batch: UndoDeleteBatch | null, rootPath: string, completed: ReadonlySet<string>): UndoDeleteBatch | null {
+  if (!batch || batch.rootPath !== rootPath || !completed.size) return batch;
+  const entryIds = batch.entryIds.filter(id => !completed.has(id));
+  return entryIds.length ? { rootPath, entryIds } : null;
+}
 
 function isUnknownOutcome(error: unknown): boolean {
   return errorCode(error) === 'OUTCOME_UNKNOWN';

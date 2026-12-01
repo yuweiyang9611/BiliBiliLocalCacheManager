@@ -1,3 +1,4 @@
+using BiliBiliLocalCacheManager.Core.Infrastructure.Management;
 using BiliBiliLocalCacheManager.Playback.Models;
 
 namespace BiliBiliLocalCacheManager.Playback.Infrastructure.Playback;
@@ -23,7 +24,7 @@ internal static class PlaybackPathHelpers
         var files = probe.NestedFiles
             .Where(path =>
                 string.Equals(Path.GetExtension(path), extension, StringComparison.OrdinalIgnoreCase) &&
-                RelativePathStartsWith(path, probe.SegmentDirectory, childDirectoryName))
+                IsLegacySourcePath(path, probe.SegmentDirectory, childDirectoryName))
             .OrderBy(path => ExtractNumericStem(path) ?? int.MaxValue)
             .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -109,19 +110,13 @@ internal static class PlaybackPathHelpers
         }
     }
 
-    private static bool RelativePathStartsWith(string filePath, string segmentDirectory, string childDirectoryName)
+    private static bool IsLegacySourcePath(string path, string segmentDirectory, string qualityDirectoryName)
     {
-        var relative = Path.GetRelativePath(segmentDirectory, filePath);
-        if (relative.StartsWith("..", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        var splitIndex = relative.IndexOfAny(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar });
-        var firstPart = splitIndex >= 0 ? relative[..splitIndex] : relative;
-        // Both names came from enumerating this parent. Preserve their physical spelling:
-        // a case-sensitive filesystem can contain both "lua.X" and "lua.x".
-        return string.Equals(firstPart, childDirectoryName, StringComparison.Ordinal);
+        var components = Path.GetRelativePath(segmentDirectory, path).Split(Path.DirectorySeparatorChar);
+        // Preserve case-distinct qualities and nested legacy layouts. Previous exports and
+        // unfinished batches can live anywhere below the quality chosen as a destination.
+        return components.Length >= 2 && components[0] == qualityDirectoryName &&
+               !components.Skip(1).SkipLast(1).Any(CacheStorageLayout.IsExportBatchDirectoryName);
     }
 
     private static int? ExtractNumericStem(string filePath)

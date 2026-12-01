@@ -9,6 +9,44 @@ public sealed class FileSystemCacheTrashPartTests : IDisposable
 {
     private readonly string _root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"part-trash-{Guid.NewGuid():N}")).FullName;
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MovedCacheWithNestedLink_CanBeListedAndRestoredIntact(bool wholeVideo)
+    {
+        var part = CreatePart(100, "c1", 1);
+        var outside = Directory.CreateDirectory(Path.Combine(_root, "outside")).FullName;
+        File.WriteAllText(Path.Combine(outside, "separate.bin"), "separate");
+        var link = Path.Combine(part, "linked-directory");
+        if (OperatingSystem.IsWindows())
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+            {
+                Arguments = @"/d /c mklink /J 100\c1\linked-directory outside",
+                WorkingDirectory = _root,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var process = System.Diagnostics.Process.Start(start)!;
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode);
+        }
+        else Directory.CreateSymbolicLink(link, outside);
+
+        var service = new FileSystemCacheTrashService();
+        var segment = Assert.Single(new FileSystemCacheIndexBuilder().BuildIndex(_root).ByAvid[100].Segments);
+        var moved = wholeVideo ? service.MoveToTrash(_root, 100)
+            : service.MovePartToTrash(_root, service.CapturePartTarget(_root, segment));
+        Assert.True(moved.Succeeded, moved.ErrorMessage);
+        var entry = Assert.Single(service.ListEntries(_root));
+        Assert.True(entry.IsRestorable, entry.UnavailableReason);
+        Assert.Equal(3, entry.FileCount); // entry.json, the media file, and trash metadata
+        var restored = service.Restore(_root, 100, entry.TrashPath);
+        Assert.True(restored.Succeeded, restored.ErrorMessage);
+        Assert.Equal(outside, new DirectoryInfo(link).LinkTarget);
+        Assert.Equal("separate", File.ReadAllText(Path.Combine(outside, "separate.bin")));
+    }
+
     [Fact]
     [Trait("Category", "WindowsOnly")]
     public void LongWindowsPaths_PreserveDriveUncAndDevicePrefixes()

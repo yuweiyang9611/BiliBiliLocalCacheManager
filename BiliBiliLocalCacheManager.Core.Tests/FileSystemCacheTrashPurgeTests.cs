@@ -6,6 +6,38 @@ namespace BiliBiliLocalCacheManager.Core.Tests;
 [Trait("Category", "WindowsOnly")]
 public sealed class FileSystemCacheTrashPurgeTests
 {
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{\"SchemaVersion\":99}")]
+    public void ConfirmedPurge_RejectsInvalidEntryBeforeDeletingAnyPayload(string invalidMetadata)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var root = CreateTempRoot();
+        try
+        {
+            var service = new FileSystemCacheTrashService();
+            CreateCache(root, 101, 7);
+            CreateCache(root, 102, 11);
+            var first = service.MoveToTrash(root, 101).TrashPath!;
+            var second = service.MoveToTrash(root, 102).TrashPath!;
+            var confirmed = service.ListEntries(root).Select(item => item.TrashPath).ToArray();
+            var metadata = Path.Combine(second, ".trash-info.json");
+            var originalMetadata = File.ReadAllText(metadata);
+            File.WriteAllText(metadata, invalidMetadata);
+
+            Assert.Throws<InvalidDataException>(() => service.Purge(root, expectedEntryIds: confirmed));
+            Assert.Equal(7, new FileInfo(Path.Combine(first, "c_1", "video.bin")).Length);
+            Assert.Equal(11, new FileInfo(Path.Combine(second, "c_1", "video.bin")).Length);
+            Assert.Equal(invalidMetadata, File.ReadAllText(metadata));
+            Assert.True(Assert.Single(service.ListEntries(root), entry => entry.Avid == 101).IsRestorable);
+            Assert.Empty(Directory.GetFiles(service.GetTrashDirectory(root), ".purge-journal-*"));
+
+            File.WriteAllText(metadata, originalMetadata);
+            Assert.Equal(2, service.Purge(root, expectedEntryIds: confirmed).DeletedEntryCount);
+        }
+        finally { SafeDeleteDirectory(root); }
+    }
+
     [Fact]
     public void Purge_ShouldReturnZeroForMissingAndEmptyTrash()
     {
@@ -145,7 +177,7 @@ public sealed class FileSystemCacheTrashPurgeTests
                 entryName);
 
             var statistics = service.GetStatistics(relocatedRoot);
-            var result = service.Purge(relocatedRoot);
+            var result = service.Purge(relocatedRoot, expectedEntryIds: [relocatedTrashPath]);
 
             Assert.Equal(1, statistics.ManagedEntryCount);
             Assert.Equal(0, statistics.FailedEntryCount);
@@ -660,8 +692,10 @@ public sealed class FileSystemCacheTrashPurgeTests
         }
     }
 
-    [Fact]
-    public void Purge_WhenOnlyValidJournalRemains_ShouldResume()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Purge_WhenOnlyValidJournalRemains_ShouldResume(bool confirmSnapshot)
     {
         var root = CreateTempRoot();
         try
@@ -681,7 +715,7 @@ public sealed class FileSystemCacheTrashPurgeTests
             Assert.Throws<InvalidOperationException>(() =>
                 service.Restore(root, 100, trashPath));
 
-            var retryResult = service.Purge(root);
+            var retryResult = service.Purge(root, expectedEntryIds: confirmSnapshot ? [trashPath] : null);
 
             Assert.Equal(1, retryResult.DeletedEntryCount);
             Assert.Equal(beforeRetryBytes, retryResult.FreedBytes);
@@ -838,8 +872,10 @@ public sealed class FileSystemCacheTrashPurgeTests
         }
     }
 
-    [Fact]
-    public void Purge_ShouldFinalizeEmptyVersionedEntryWithoutStateFiles()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Purge_ShouldFinalizeEmptyVersionedEntryWithoutStateFiles(bool confirmSnapshot)
     {
         var root = CreateTempRoot();
         try
@@ -850,7 +886,7 @@ public sealed class FileSystemCacheTrashPurgeTests
                 $"v1_100_{DateTime.UtcNow:yyyyMMddHHmmssfff}_{Guid.NewGuid():N}");
             Directory.CreateDirectory(trashPath);
 
-            var result = service.Purge(root);
+            var result = service.Purge(root, expectedEntryIds: confirmSnapshot ? [trashPath] : null);
 
             Assert.Equal(1, result.DeletedEntryCount);
             Assert.Equal(0, result.FailedEntryCount);

@@ -2,10 +2,20 @@ import { memo, useEffect, useState } from 'react';
 import type { HostProgress } from '../../shared/contracts';
 import { cacheManager } from '../cache-manager';
 
-export const OperationProgress = memo(function OperationProgress({ revision }: { revision: number }) {
+export const OperationProgress = memo(function OperationProgress() {
   const [progress, setProgress] = useState<HostProgress | null>(null);
-  useEffect(() => cacheManager.onProgress(setProgress), []);
-  useEffect(() => setProgress(null), [revision]);
+  useEffect(() => {
+    const active = new Map<string, HostProgress>();
+    return cacheManager.onProgress(event => {
+      active.delete(event.requestId);
+      if ('finished' in event) {
+        setProgress([...active.values()].at(-1) ?? null);
+      } else {
+        active.set(event.requestId, event);
+        setProgress(event);
+      }
+    });
+  }, []);
   if (!progress) return null;
   const percentage = typeof progress.percentage === 'number' && Number.isFinite(progress.percentage)
     ? Math.max(0, Math.min(100, progress.percentage)) : undefined;

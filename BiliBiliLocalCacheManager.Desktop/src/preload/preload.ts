@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AppSettings, CacheDetailsRequest, CacheManagerApi, HostProgress, SearchRequest } from '../shared/contracts';
+import type { AppSettings, CacheDetailsRequest, CacheManagerApi, ProgressEvent, SearchRequest } from '../shared/contracts';
 import { channels } from '../shared/channels';
 
 const api: CacheManagerApi = {
@@ -39,7 +39,7 @@ const api: CacheManagerApi = {
     ipcRenderer.invoke(channels.exportMedia, rootPath, targets, suggestedName, includeIncomplete, confirmation, indexToken),
   exportDiagnostics: (suggestedName: string, rootPath?: string) => ipcRenderer.invoke(channels.exportDiagnostics, suggestedName, rootPath),
   getDesktopInfo: () => ipcRenderer.invoke(channels.desktopInfo),
-  onProgress: (listener: (progress: HostProgress) => void) => subscribe<HostProgress>(channels.progress, listener),
+  onProgress: listener => subscribe<ProgressEvent>(channels.progress, listener),
   onHostUnavailable: (listener: (message: string) => void) => subscribe<string>(channels.unavailable, listener),
 };
 

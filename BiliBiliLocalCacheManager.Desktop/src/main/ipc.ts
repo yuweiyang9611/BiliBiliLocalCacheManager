@@ -54,6 +54,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   type SenderState = {
     sender: IpcMainInvokeEvent['sender'];
     calls: Map<string, HostCall<unknown>>;
+    reportingProgress: Set<string>;
     detailCallIds: Set<string>;
     searchCallIds: Set<string>;
     uncertainIds: Set<string>;
@@ -122,7 +123,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
         activeRequests.delete(senderId);
         for (const activeCall of current.calls.values()) activeCall.cancel();
       };
-      state = { sender, calls: new Map<string, HostCall<unknown>>(), detailCallIds: new Set<string>(),
+      state = { sender, calls: new Map<string, HostCall<unknown>>(), reportingProgress: new Set(), detailCallIds: new Set<string>(),
         searchCallIds: new Set<string>(), uncertainIds: new Set<string>(), operationStates: new Map(), onDestroyed };
       activeRequests.set(senderId, state);
       sender.once('destroyed', onDestroyed);
@@ -135,6 +136,8 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
     } finally {
       const current = activeRequests.get(senderId);
       current?.calls.delete(call.id);
+      if (current?.reportingProgress.delete(call.id) && !sender.isDestroyed())
+        sender.send(channels.progress, { requestId: call.id, finished: true });
       current?.detailCallIds.delete(call.id);
       current?.searchCallIds.delete(call.id);
       if (current?.calls.size === 0 && current.uncertainIds.size === 0) {
@@ -511,9 +514,12 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
 
   const onEvent = (name: string, payload: unknown) => {
     if (name !== 'progress' || !isRecord(payload)) return;
-    for (const state of activeRequests.values())
-      if (typeof payload.requestId === 'string' && state.calls.has(payload.requestId) && !state.sender.isDestroyed())
+    for (const state of activeRequests.values()) {
+      if (typeof payload.requestId === 'string' && state.calls.has(payload.requestId) && !state.sender.isDestroyed()) {
+        state.reportingProgress.add(payload.requestId);
         state.sender.send(channels.progress, payload as unknown as HostProgress);
+      }
+    }
   };
   const onOperationState = (payload: OperationState) => {
     if (!isRecord(payload) || typeof payload.requestId !== 'string' || typeof payload.operation !== 'string' ||
@@ -699,8 +705,8 @@ function optionalPath(value: unknown): string | undefined {
 }
 
 function assertPath(value: unknown, name: string): string {
-  const result = assertString(value, name, 32_768).trim();
-  if (!result || result.includes('\0')) throw new TypeError(`${name} 不是有效路径。`);
+  const result = assertString(value, name, 32_768);
+  if (!result.trim() || result.includes('\0')) throw new TypeError(`${name} 不是有效路径。`);
   return result;
 }
 

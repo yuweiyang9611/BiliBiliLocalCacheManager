@@ -93,7 +93,7 @@ internal sealed partial class DesktopHostApplication
         var root = ResolveRequiredRoot(parameters, settings);
         var includeIncomplete = parameters.OptionalBoolean("includeIncomplete") ?? settings.IncludeIncomplete;
         var selections = ParseSelectionTargets(parameters);
-        var requestedOutputPath = Path.GetFullPath(parameters.RequireString("outputPath"));
+        var requestedOutputPath = Path.GetFullPath(parameters.RequireString("outputPath", trim: false));
         if (!Directory.Exists(requestedOutputPath))
             throw new DirectoryNotFoundException($"Export destination must be an existing directory: {requestedOutputPath}");
         var approvals = ParseOptionalStringArray(parameters, "transcodeApprovals", 10000);
@@ -114,6 +114,9 @@ internal sealed partial class DesktopHostApplication
         var preparedCount = 0;
         var prepared = new List<(CachePlaybackPlan Plan, PlaybackMaterializationResult Result, string Output)>();
         var outputLeases = new List<FileStream>();
+        // Linux file shares do not prevent native writes. Recheck the version of each hashed
+        // file just before publication without retaining a descriptor for every part.
+        var linuxOutputVersions = new Dictionary<string, ExportDirectoryGuard.LinuxOutputVersion>(StringComparer.Ordinal);
         void ReleaseOutputs()
         {
             foreach (var lease in outputLeases) lease.Dispose();
@@ -213,7 +216,10 @@ internal sealed partial class DesktopHostApplication
                 try
                 {
                     PlaybackBatchLauncher.ValidateLocalFile(item.Output);
-                    outputLeases.Add(new FileStream(item.Output, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete));
+                    if (OperatingSystem.IsLinux())
+                        linuxOutputVersions.Add(item.Output, ExportDirectoryGuard.ReadLinuxOutputVersion(item.Output));
+                    else
+                        outputLeases.Add(new FileStream(item.Output, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete));
                     var progress = new InlineProgress<PlaybackPreparationProgress>(value =>
                         ReportProgress(new HostProgressEvent(requestId, "export", value.Stage, Current: requests.Count + ordinal + 1,
                             Total: requests.Count * 2, Details: new { bytesProcessed = value.ProcessedBytes }, Phase: value.Phase)));
@@ -241,7 +247,14 @@ internal sealed partial class DesktopHostApplication
                 stagingGuard.Validate();
                 foreach (var item in prepared)
                 {
-                    try { PlaybackBatchLauncher.ValidateLocalFile(item.Output); }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        PlaybackBatchLauncher.ValidateLocalFile(item.Output);
+                        if (OperatingSystem.IsLinux() &&
+                            linuxOutputVersions[item.Output] != ExportDirectoryGuard.ReadLinuxOutputVersion(item.Output))
+                            throw new IOException("Staged export media changed before batch publication; retry the complete batch.");
+                    }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
                         return RollbackBatch(exception, item.Plan);
@@ -318,8 +331,8 @@ internal sealed partial class DesktopHostApplication
         JsonElement parameters,
         CancellationToken cancellationToken)
     {
-        var destination = parameters.RequireString("outputPath");
-        var sessionRootPath = parameters.OptionalString("rootPath");
+        var destination = parameters.RequireString("outputPath", trim: false);
+        var sessionRootPath = parameters.OptionalString("rootPath", trim: false);
         return await _diagnosticExporter.ExportAsync(
             destination,
             _settingsStore.GetState(),

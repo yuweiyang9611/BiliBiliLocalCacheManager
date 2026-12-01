@@ -12,6 +12,59 @@ internal sealed partial class ExportDirectoryGuard
     private const uint InDeleteSelf = 0x400, InMoveSelf = 0x800, InUnmount = 0x2000;
     private const uint InOverflow = 0x4000, InIgnored = 0x8000, InDirectory = 0x40000000;
 
+    internal readonly record struct LinuxOutputVersion(uint DeviceMajor, uint DeviceMinor, ulong Inode, ulong Size,
+        long ChangeSeconds, uint ChangeNanoseconds, long WriteSeconds, uint WriteNanoseconds);
+
+    internal static LinuxOutputVersion ReadLinuxOutputVersion(string path)
+    {
+        const uint required = 0x3c1; // STATX_TYPE | INO | SIZE | CTIME | MTIME
+        var stat = ReadLinuxStat(path, null, required);
+        if ((stat.Mask & required) != required || (stat.Mode & 0xf000) != 0x8000)
+            throw new IOException("Cannot verify the identity and timestamps of a staged export file.");
+        return new(stat.DeviceMajor, stat.DeviceMinor, stat.Inode, stat.Size,
+            stat.ChangeSeconds, stat.ChangeNanoseconds, stat.WriteSeconds, stat.WriteNanoseconds);
+    }
+
+    // statx has a fixed 256-byte UAPI layout on the supported Linux targets.
+    [StructLayout(LayoutKind.Explicit, Size = 256)]
+    private struct LinuxStat
+    {
+        [FieldOffset(0)] public uint Mask;
+        [FieldOffset(28)] public ushort Mode;
+        [FieldOffset(32)] public ulong Inode;
+        [FieldOffset(40)] public ulong Size;
+        [FieldOffset(80)] public long BirthSeconds;
+        [FieldOffset(88)] public uint BirthNanoseconds;
+        [FieldOffset(96)] public long ChangeSeconds;
+        [FieldOffset(104)] public uint ChangeNanoseconds;
+        [FieldOffset(112)] public long WriteSeconds;
+        [FieldOffset(120)] public uint WriteNanoseconds;
+        [FieldOffset(136)] public uint DeviceMajor;
+        [FieldOffset(140)] public uint DeviceMinor;
+    }
+
+    private static LinuxStat ReadLinuxStat(string path, SafeFileHandle? handle, uint mask)
+    {
+        try
+        {
+            var result = handle is null
+                ? Statx(-100, path, 0x100, mask, out var stat) // AT_FDCWD, AT_SYMLINK_NOFOLLOW
+                : StatxByHandle(handle, "", 0x1000, mask, out stat); // AT_EMPTY_PATH
+            if (result != 0) throw LinuxIoError("identify export path");
+            return stat;
+        }
+        catch (EntryPointNotFoundException exception)
+        {
+            throw new IOException("Cannot safely identify export paths on this system.", exception);
+        }
+    }
+
+    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static extern int Statx(int directory, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        int flags, uint mask, out LinuxStat stat);
+    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static extern int StatxByHandle(SafeFileHandle directory, string path, int flags, uint mask, out LinuxStat stat);
+
     private static SafeFileHandle OpenLinuxDirectory(string path) =>
         LinuxHandle(LinuxOpen(path, LinuxDirectoryFlags), "open export directory");
 

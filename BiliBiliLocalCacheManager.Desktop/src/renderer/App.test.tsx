@@ -613,7 +613,7 @@ describe('desktop renderer', () => {
       ...initial, items: [], settings: { ...initial.settings, rootPath: '' },
       settingsState: { canSave: false, sourceSchemaVersion: 3 },
     });
-    const rootPath = 'D:/valid';
+    const rootPath = '/data/download ';
     vi.mocked(api.chooseRootDirectory).mockResolvedValue(rootPath);
     vi.mocked(api.updateSettings).mockRejectedValue(new IpcError('future schema', 'settings_read_only'));
     render(<App />);
@@ -626,7 +626,7 @@ describe('desktop renderer', () => {
     expect(screen.getByText(/仅在本次会话使用/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: /扫描缓存/ }));
     await waitFor(() => expect(api.scan).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(api.scan).mock.calls.every(([request]) => request.persistSettings === false)).toBe(true);
+    expect(vi.mocked(api.scan).mock.calls.every(([request]) => request.rootPath === rootPath && request.persistSettings === false)).toBe(true);
   });
 
   it('keeps storage scoped to a cleared read-only session root after cleanup', async () => {
@@ -1117,15 +1117,16 @@ describe('desktop renderer', () => {
 
   it('automatically scans only when startup scanning is enabled', async () => {
     const pendingStartupScan = deferred<ScanResult>();
+    const rootPath = '/data/download ';
     vi.mocked(api.scan).mockImplementationOnce(() => pendingStartupScan.promise);
     vi.mocked(api.getInitialState).mockResolvedValue({
       ...initial,
-      settings: { ...initial.settings, scanOnStartup: true },
+      settings: { ...initial.settings, rootPath, scanOnStartup: true },
       items: [],
     });
     const { container } = render(<App />);
     await waitFor(() => expect(api.scan).toHaveBeenCalledWith({
-      rootPath: 'D:\\Bilibili\\download',
+      rootPath,
       includeIncomplete: false,
       persistSettings: false,
       offset: 0,
@@ -1179,13 +1180,15 @@ describe('desktop renderer', () => {
     expect(screen.queryByText('桌面端初始化失败')).not.toBeInTheDocument();
     expect(screen.queryByText('测试缓存')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
-    fireEvent.change(screen.getByDisplayValue(initial.settings.rootPath), { target: { value: 'E:\\Recovered' } });
+    const rootPath = '/data/recovered ';
+    fireEvent.change(screen.getByDisplayValue(initial.settings.rootPath), { target: { value: rootPath } });
     fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
-    await waitFor(() => expect(api.scan).toHaveBeenCalledWith(expect.objectContaining({ rootPath: 'E:\\Recovered' })));
+    await waitFor(() => expect(api.scan).toHaveBeenCalledWith(expect.objectContaining({ rootPath })));
+    expect(api.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ rootPath }));
     await waitFor(() => expect(screen.getByRole('button', { name: '保存设置' })).not.toBeDisabled());
     fireEvent.click(screen.getByRole('button', { name: '缓存库' }));
     expect(screen.getByText('测试缓存')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('E:\\Recovered')).toBeInTheDocument();
+    expect(screen.getByLabelText('缓存根目录')).toHaveValue(rootPath);
   });
 
   it('keeps the application usable after cancelling the startup scan', async () => {
@@ -1202,7 +1205,10 @@ describe('desktop renderer', () => {
     expect(screen.getByTitle('Startup progress')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     await waitFor(() => expect(api.cancel).toHaveBeenCalledOnce());
-    await act(async () => pending.reject(new IpcError('cancelled', 'cancelled')));
+    await act(async () => {
+      vi.mocked(api.onProgress).mock.calls[0][0]({ requestId: 'startup', finished: true });
+      pending.reject(new IpcError('cancelled', 'cancelled'));
+    });
     expect(screen.getByText('启动扫描已取消。')).toBeInTheDocument();
     const shell = container.querySelector('[data-renderer-bootstrap]');
     expect(shell).toHaveAttribute('data-renderer-bootstrap', 'ready');
@@ -1828,6 +1834,39 @@ describe('desktop renderer', () => {
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
     await waitFor(() => expect(api.restoreTrash).toHaveBeenNthCalledWith(2, initial.settings.rootPath, [ids[1], ids[3]]));
     await waitFor(() => expect(screen.queryByRole('button', { name: /撤销删除/ })).not.toBeInTheDocument());
+  });
+
+  it.each(['restore', 'purge'] as const)('keeps undo only for entries left in the trash after a partial manual %s', async action => {
+    const rows = [initialItem, { ...initialItem, id: '101', avid: '101', title: '第二项' }];
+    const entries = rows.map(row => ({ id: 'trash-' + row.avid, avid: row.avid, title: row.title, sizeBytes: 1, deletedAt: null }));
+    vi.mocked(api.getInitialState).mockResolvedValue({ ...initial, capabilities: { ...initial.capabilities, trashPurge: true } });
+    vi.mocked(api.scan).mockResolvedValueOnce(createCachePage(rows)).mockResolvedValue(createCachePage([]));
+    vi.mocked(api.moveToTrash).mockResolvedValue({ moved: rows.map(row => row.avid), failed: [], entryIds: entries.map(entry => entry.id) });
+    vi.mocked(api.listTrash).mockResolvedValue(entries);
+    await renderScannedLibrary();
+    for (const row of rows) fireEvent.click(screen.getByRole('checkbox', { name: '选择 ' + row.title }));
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    await screen.findByText(/可按 Ctrl\+Z 撤销/);
+    fireEvent.click(screen.getByRole('button', { name: '回收站' }));
+    await screen.findByText('第二项');
+
+    if (action === 'restore') {
+      vi.mocked(api.restoreTrash).mockResolvedValueOnce({ restored: [entries[0].id], failed: [entries[1].id] });
+      fireEvent.click(screen.getByRole('checkbox', { name: '选择本页可恢复条目' }));
+      fireEvent.click(screen.getByRole('button', { name: '恢复所选' }));
+      await screen.findByText(/已恢复 1 项，失败 1 项/);
+    } else {
+      vi.mocked(api.purgeTrashSnapshot).mockResolvedValueOnce({ purged: [entries[0].id], failed: [entries[1].id] });
+      fireEvent.click(screen.getByRole('button', { name: '清空回收站' }));
+      fireEvent.change(screen.getByLabelText('输入确认文字'), { target: { value: '永久删除' } });
+      fireEvent.click(screen.getByRole('button', { name: '确认' }));
+      await screen.findByText(/已永久删除 1 项，失败 1 项/);
+    }
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /撤销删除/ })).toBeEnabled());
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(api.restoreTrash).toHaveBeenLastCalledWith(initial.settings.rootPath, [entries[1].id]));
   });
 
   it('does not expose permanent purge when the host capability is unavailable', async () => {

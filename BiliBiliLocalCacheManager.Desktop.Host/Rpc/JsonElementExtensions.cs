@@ -5,7 +5,7 @@ namespace BiliBiliLocalCacheManager.Desktop.Host.Rpc;
 
 internal static class JsonElementExtensions
 {
-    public static string RequireString(this JsonElement value, string propertyName)
+    public static string RequireString(this JsonElement value, string propertyName, bool trim = true)
     {
         if (!value.TryGetPropertyIgnoreCase(propertyName, out var property) ||
             property.ValueKind != JsonValueKind.String ||
@@ -14,10 +14,11 @@ internal static class JsonElementExtensions
             throw InvalidProperty(propertyName, "a non-empty string");
         }
 
-        return property.GetString()!.Trim();
+        var text = property.GetString()!;
+        return trim ? text.Trim() : text;
     }
 
-    public static string? OptionalString(this JsonElement value, string propertyName, bool preserveEmpty = false)
+    public static string? OptionalString(this JsonElement value, string propertyName, bool preserveEmpty = false, bool trim = true)
     {
         if (!value.TryGetPropertyIgnoreCase(propertyName, out var property) ||
             property.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
@@ -30,7 +31,8 @@ internal static class JsonElementExtensions
             throw InvalidProperty(propertyName, "a string or null");
         }
 
-        var text = property.GetString()?.Trim();
+        var text = property.GetString()!;
+        if (trim) text = text.Trim();
         return !preserveEmpty && string.IsNullOrEmpty(text) ? null : text;
     }
 
