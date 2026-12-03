@@ -18,20 +18,15 @@ const { desktop, projectRequire, createOutput, electronExecutable, electronEnvir
     await fs.access(path.join(desktop, 'dist', 'index.html'));
     const preload = path.join(fixture, 'preload.cjs');
     const entry = path.join(fixture, 'entry.cjs');
-    const updateState = { mode: 'manual', currentVersion: '0.0.0', status: 'idle' };
-    await fs.writeFile(preload, `const {contextBridge}=require('electron');
-const rootFault=process.argv.includes('--fixture-root-fault');
-const settings={rootPath:${JSON.stringify(path.join(fixture, 'cache'))},rememberRootPath:true,scanOnStartup:true,includeIncomplete:false,keyword:'',splitKeywords:true,anyKeywords:false,includePartName:false,includeOwnerName:true,includeBvid:true,includeAvid:true,caseSensitive:false,matchMode:'contains',playerPreference:'system',transcodeCacheRetentionDays:30,transcodeCacheMaxSizeGigabytes:10};
-const item={id:'100',avid:'100',title:{invalid:'injected-render-error'},ownerName:'Fixture',segmentCount:1,sizeBytes:16,durationSeconds:1,isAllCompleted:true};
-const page={indexToken:'fixture',offset:0,pageSize:100,totalItems:1,hasMore:false,items:rootFault?{}:[item],issues:[],issuesTruncated:false};
-contextBridge.exposeInMainWorld('cacheManager',{
- getOperationStates:async()=>[],onOperationState:()=>()=>{},onHostUnavailable:()=>()=>{},onProgress:()=>()=>{},
- getInitialState:async()=>({settings,settingsState:{sourceSchemaVersion:2},items:rootFault?{}:[],capabilities:{trashPurge:false}}),
- getDesktopInfo:async()=>({electronVersion:'fixture',displayBackend:process.platform==='linux'?'x11':'win32'}),health:async()=>({status:'ok'}),
- cancelSearch:async()=>false,cancelCacheDetails:async()=>false,scan:async()=>page,
- update:async()=>(${JSON.stringify(updateState)}),onUpdateChanged:()=>()=>{},
- reloadWhenIdle:async()=>false
-});`);
+    const currentVersion = '0.0.0';
+    // The preload is typed against CacheManagerApi; sandbox preloads may only
+    // require electron, so bundle it the same way as the production preload.
+    await projectRequire('esbuild').build({
+      entryPoints: [path.join(desktop, 'src', 'e2e', 'recovery-fixture-preload.ts')],
+      bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'], outfile: preload,
+      define: { __FIXTURE_ROOT_PATH__: JSON.stringify(path.join(fixture, 'cache')),
+        __FIXTURE_CURRENT_VERSION__: JSON.stringify(currentVersion) },
+    });
     await fs.writeFile(entry, `const {app,BrowserWindow}=require('electron');
 if(app.isPackaged)throw new Error('Development build required');
 const rootFault=process.argv.includes('--fixture-root-fault');
@@ -81,7 +76,7 @@ app.on('window-all-closed',()=>app.quit());`);
         await page.getByRole('button', { name: '设置', exact: true }).click();
         await page.locator('.settings-layout').waitFor();
         await page.getByRole('heading', { name: '应用更新', exact: true }).waitFor();
-        await page.getByText(`当前版本 ${updateState.currentVersion}`, { exact: false }).waitFor();
+        await page.getByText(`当前版本 ${currentVersion}`, { exact: false }).waitFor();
       } else {
         await page.getByRole('status').filter({ hasText: '后台任务或文件选择窗口尚未结束' }).waitFor();
       }
