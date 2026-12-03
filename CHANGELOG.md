@@ -11,6 +11,14 @@ All notable changes to this project are documented in this file.
 - Verify each media fragment before joining it, preserve additional audio tracks, and exclude previous export batches from source discovery.
 - Preserve trailing spaces in selected cache and export paths. Large Linux exports now recheck staged file identities before publication with a bounded number of open files.
 - Load existing settings with an oversized search keyword and preserve the other preferences. Clear the storage measurement progress indicator when its request finishes.
+- Validate the settings returned after saving, diagnostic export results, and scan issue locations before the desktop app uses them, as it already does at startup.
+- Limit the pending export transcode confirmations kept in memory, including when no export completes. Earlier approvals remain valid.
+
+### Changed
+
+- The Desktop Host depends on the index builder and uses injected storage and trash statistics services. Permanent purge support is decided in one place.
+- Default playback layout handlers and materializers are defined once. The development renderer URL is defined once for window loading and trusted IPC senders.
+- The renderer recovery E2E fixture is type-checked against the desktop API, so a missing method fails type checking.
 
 ## [0.6.2] - 2026-11-29
 
