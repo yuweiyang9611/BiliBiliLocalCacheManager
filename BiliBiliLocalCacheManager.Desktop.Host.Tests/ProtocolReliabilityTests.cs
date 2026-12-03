@@ -104,10 +104,10 @@ public sealed partial class DesktopHostContractTests
     {
         using var workspace = new HostTestWorkspace();
         workspace.CreateCache(101, "published");
-        using var manager = new BlockingCacheManager();
-        var application = new DesktopHostApplication(cacheManager: manager);
+        using var builder = new BlockingIndexBuilder();
+        var application = new DesktopHostApplication(indexBuilder: builder);
         var scan = JsonSerializer.Serialize(new { id = "scan", method = "scan", @params = new { rootPath = workspace.CacheRoot } });
-        using var input = new CancelAfterPublicationReader(scan, manager);
+        using var input = new CancelAfterPublicationReader(scan, builder);
         using var output = new StringWriter();
         application.ProgressReported += (_, progress) =>
         {
@@ -126,7 +126,7 @@ public sealed partial class DesktopHostContractTests
         Assert.Equal("published", Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("title").GetString());
     }
 
-    private sealed class CancelAfterPublicationReader(string scan, BlockingCacheManager manager) : TextReader
+    private sealed class CancelAfterPublicationReader(string scan, BlockingIndexBuilder builder) : TextReader
     {
         private readonly TaskCompletionSource _published = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _acknowledged = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -147,7 +147,7 @@ public sealed partial class DesktopHostContractTests
                     request = scan + "\n";
                     break;
                 case 2:
-                    manager.Release.Set();
+                    builder.Release.Set();
                     await _published.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
                     request = "{\"id\":\"cancel\",\"method\":\"cancel\",\"params\":{\"requestId\":\"scan\"}}\n";
                     break;

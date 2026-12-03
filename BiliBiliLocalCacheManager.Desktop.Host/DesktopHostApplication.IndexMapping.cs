@@ -53,7 +53,7 @@ internal sealed partial class DesktopHostApplication
                 MaximumCacheBytes = MaximumWireBytes
             };
             var report = await Task.Run(
-                () => _cacheManager.BuildIndexWithReport(
+                () => _indexBuilder.BuildIndexWithReport(
                     root,
                     options,
                     cancellationToken,

@@ -86,7 +86,7 @@ internal sealed class DiagnosticExporter(
                         },
                         capabilities = new
                         {
-                            trashPurge = OperatingSystem.IsWindows(),
+                            trashPurge = HostPlatformCapabilities.TrashPurgeSupported,
                             nativeDialogs = false
                         },
                         settings = new

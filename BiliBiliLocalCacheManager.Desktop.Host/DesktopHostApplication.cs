@@ -5,6 +5,7 @@ using BiliBiliLocalCacheManager.Core.Application.Models;
 using BiliBiliLocalCacheManager.Core.Application.Services;
 using BiliBiliLocalCacheManager.Core.Domain.Models;
 using BiliBiliLocalCacheManager.Core.Infrastructure.Management;
+using BiliBiliLocalCacheManager.Core.Infrastructure.Scanning;
 using BiliBiliLocalCacheManager.Desktop.Host.Rpc;
 using BiliBiliLocalCacheManager.Desktop.Host.Services;
 using BiliBiliLocalCacheManager.Playback.Infrastructure.Playback;
@@ -52,8 +53,9 @@ internal sealed partial class DesktopHostApplication
         "diagnostics.export"
     ];
 
-    private readonly CoreContracts.ICacheManager _cacheManager;
+    private readonly CoreContracts.ICacheIndexBuilder _indexBuilder;
     private readonly CoreContracts.ICacheTrashService _trashService;
+    private readonly CoreContracts.ICacheStorageStatisticsService _storageStatisticsService;
     private readonly PlaybackContracts.IPlaybackArtifactStore _artifactStore;
     private readonly CachePlaybackService _playbackService;
     private readonly PlaybackContracts.IPlaybackLauncher _desktopPlaybackLauncher;
@@ -81,13 +83,15 @@ internal sealed partial class DesktopHostApplication
     public DesktopHostApplication(
         PlaybackContracts.IPlaybackLauncher? playbackLauncher = null,
         CoreContracts.ICacheTrashService? trashService = null,
-        CoreContracts.ICacheManager? cacheManager = null,
+        CoreContracts.ICacheIndexBuilder? indexBuilder = null,
         PlaybackContracts.ICacheExportMaterializationService? exportService = null,
-        PlaybackContracts.IFfmpegPrewarmService? ffmpegPrewarmService = null)
+        PlaybackContracts.IFfmpegPrewarmService? ffmpegPrewarmService = null,
+        CoreContracts.ICacheStorageStatisticsService? storageStatisticsService = null)
     {
-        _cacheManager = cacheManager ?? new CacheManager();
+        _indexBuilder = indexBuilder ?? new FileSystemCacheIndexBuilder();
         _desktopPlaybackLauncher = playbackLauncher ?? new SystemPlaybackLauncher();
         _trashService = trashService ?? new FileSystemCacheTrashService();
+        _storageStatisticsService = storageStatisticsService ?? new FileSystemCacheStorageStatisticsService();
         _ffmpegPrewarmService = ffmpegPrewarmService ?? new BundledFfmpegPrewarmService();
         var settingsPath = Environment.GetEnvironmentVariable(
             "BILIBILI_LOCAL_CACHE_MANAGER_SETTINGS_PATH");
@@ -558,7 +562,7 @@ internal sealed partial class DesktopHostApplication
             nativeWayland = false,
             trashMove = true,
             trashRestore = true,
-            trashPurge = OperatingSystem.IsWindows(),
+            trashPurge = HostPlatformCapabilities.TrashPurgeSupported,
             linuxTrashPurgeSafetyImplemented = false
         };
     }

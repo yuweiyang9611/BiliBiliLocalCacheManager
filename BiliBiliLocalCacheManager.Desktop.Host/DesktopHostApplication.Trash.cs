@@ -252,7 +252,7 @@ internal sealed partial class DesktopHostApplication
         JsonElement parameters,
         CancellationToken cancellationToken)
     {
-        if (!OperatingSystem.IsWindows())
+        if (!HostPlatformCapabilities.TrashPurgeSupported)
         {
             throw new RpcException(
                 "unsupported_platform",
