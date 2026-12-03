@@ -50,7 +50,7 @@ public sealed class ExportMaterializationTests : IDisposable
     }
 
     [Fact]
-    public async Task EvictedRequirement_RejectsOldApprovalAndExportsWithFreshApproval()
+    public async Task EvictedRequirement_StillRequiresConsentAndHonorsTheEarlierApproval()
     {
         Directory.CreateDirectory(_root);
         var source = Path.Combine(_root, "audio.m4s");
@@ -59,17 +59,21 @@ public sealed class ExportMaterializationTests : IDisposable
         var service = new CacheExportService(new PlaybackArtifactStore(Path.Combine(_root, "artifacts")), processor, requirementLimit: 1);
         var plan = Plan(source);
 
-        var expired = await Assert.ThrowsAsync<ExportTranscodeRequiredException>(
+        var first = await Assert.ThrowsAsync<ExportTranscodeRequiredException>(
             () => service.MaterializeAsync(plan, [], null, default));
+        // A second pending source evicts the first entry (limit 1).
         await Assert.ThrowsAsync<ExportTranscodeRequiredException>(
             () => service.MaterializeAsync(Plan(source, pageIndex: 2), [], null, default));
+        Assert.Equal(1, service.PendingRequirementCount);
 
-        var renewed = await Assert.ThrowsAsync<ExportTranscodeRequiredException>(
-            () => service.MaterializeAsync(plan, [expired.Requirement.ApprovalToken], null, default));
-        Assert.NotEqual(expired.Requirement.ApprovalToken, renewed.Requirement.ApprovalToken);
+        // Eviction never grants consent: without an approval the source is asked again, with the same token.
+        var again = await Assert.ThrowsAsync<ExportTranscodeRequiredException>(
+            () => service.MaterializeAsync(plan, [], null, default));
+        Assert.Equal(first.Requirement.ApprovalToken, again.Requirement.ApprovalToken);
         Assert.False(processor.Encoded);
 
-        var exported = await service.MaterializeAsync(plan, [renewed.Requirement.ApprovalToken], null, default);
+        // The approval given before eviction is still honored, so the user is not prompted twice.
+        var exported = await service.MaterializeAsync(plan, [first.Requirement.ApprovalToken], null, default);
         Assert.True(exported.Succeeded);
         Assert.True(processor.Encoded);
         await service.ValidatePreparedAsync(plan, exported, null, default);

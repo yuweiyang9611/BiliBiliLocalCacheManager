@@ -90,7 +90,7 @@ public sealed class CacheExportService : ICacheExportMaterializationService
         ExportTranscodeRequirement? usedRequirement = null;
         void RequireAudioTranscode(string reason)
         {
-            var requirement = GetOrCreateRequirement(sourceIdentity, reason);
+            var requirement = RecordRequirement(sourceIdentity, reason);
             Require(requirement);
             usedRequirement = requirement;
         }
@@ -113,34 +113,21 @@ public sealed class CacheExportService : ICacheExportMaterializationService
         return RecordReceipt(artifact.OutputPath, sourceIdentity, digest);
     }
 
-    private ExportTranscodeRequirement GetOrCreateRequirement(string sourceIdentity, string reason)
+    private ExportTranscodeRequirement RecordRequirement(string sourceIdentity, string reason)
     {
+        // The token is derived only from what the user consents to (source, processing, reason, profile),
+        // so an approval stays valid for this Host session even after its cache entry has been evicted.
+        var payload = JsonSerializer.Serialize(new { sourceIdentity, processingKind = "audio-aac", reason, profile = "aac-192k-video-copy-v1" });
+        var token = Convert.ToHexString(HMACSHA256.HashData(_approvalKey, Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+        var requirement = new ExportTranscodeRequirement(token, "audio-aac", reason,
+            "The audio track will be re-encoded as AAC and its quality may change. The video track is copied without re-encoding.");
         lock (_requirementLock)
         {
-            if (_requirements.TryGetValue(sourceIdentity, out var existing))
-            {
-                if (existing.Reason == reason) return existing;
-            }
-            else if (_requirements.Count >= _requirementLimit)
-            {
+            if (!_requirements.ContainsKey(sourceIdentity) && _requirements.Count >= _requirementLimit)
                 _requirements.Clear();
-            }
-
-            // A fresh nonce ensures that an evicted requirement cannot be approved with its old token.
-            var payload = JsonSerializer.Serialize(new
-            {
-                sourceIdentity,
-                processingKind = "audio-aac",
-                reason,
-                profile = "aac-192k-video-copy-v1",
-                nonce = Guid.NewGuid()
-            });
-            var token = Convert.ToHexString(HMACSHA256.HashData(_approvalKey, Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
-            var requirement = new ExportTranscodeRequirement(token, "audio-aac", reason,
-                "The audio track will be re-encoded as AAC and its quality may change. The video track is copied without re-encoding.");
             _requirements[sourceIdentity] = requirement;
-            return requirement;
         }
+        return requirement;
     }
 
     public async Task ValidatePreparedAsync(CachePlaybackPlan plan, PlaybackMaterializationResult materialization,
