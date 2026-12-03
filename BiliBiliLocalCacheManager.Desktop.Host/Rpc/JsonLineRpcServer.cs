@@ -15,7 +15,7 @@ internal sealed class JsonLineRpcServer
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
-    private readonly DesktopHostApplication _application;
+    private readonly IJsonLineRpcHandler _handler;
     private readonly TextReader _input;
     private readonly ProtocolWriter _writer;
     private readonly CancellationTokenSource _transportCancellation = new();
@@ -24,20 +24,20 @@ internal sealed class JsonLineRpcServer
         new(StringComparer.Ordinal);
 
     public JsonLineRpcServer(
-        DesktopHostApplication application,
+        IJsonLineRpcHandler handler,
         TextReader input,
         TextWriter output)
-        : this(application, input, new ProtocolWriter(output, SerializerOptions)) { }
+        : this(handler, input, new ProtocolWriter(output, SerializerOptions)) { }
 
-    public JsonLineRpcServer(DesktopHostApplication application, TextReader input, Stream output)
-        : this(application, input, new ProtocolWriter(output, SerializerOptions)) { }
+    public JsonLineRpcServer(IJsonLineRpcHandler handler, TextReader input, Stream output)
+        : this(handler, input, new ProtocolWriter(output, SerializerOptions)) { }
 
-    private JsonLineRpcServer(DesktopHostApplication application, TextReader input, ProtocolWriter writer)
+    private JsonLineRpcServer(IJsonLineRpcHandler handler, TextReader input, ProtocolWriter writer)
     {
-        _application = application;
+        _handler = handler;
         _input = input;
         _writer = writer;
-        _application.ProgressReported += OnProgressReported;
+        _handler.ProgressReported += OnProgressReported;
     }
 
     public async Task RunAsync()
@@ -128,7 +128,7 @@ internal sealed class JsonLineRpcServer
         }
         finally
         {
-            _application.ProgressReported -= OnProgressReported;
+            _handler.ProgressReported -= OnProgressReported;
             foreach (var running in _running.Values)
             {
                 TryCancel(running.Cancellation);
@@ -159,7 +159,7 @@ internal sealed class JsonLineRpcServer
         RpcError? error = null;
         try
         {
-            result = await _application.DispatchAsync(
+            result = await _handler.DispatchAsync(
                 request.Id,
                 request.Method,
                 request.Parameters,

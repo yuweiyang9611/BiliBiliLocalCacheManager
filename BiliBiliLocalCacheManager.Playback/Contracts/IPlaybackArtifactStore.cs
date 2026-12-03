@@ -43,4 +43,8 @@ public interface IPlaybackArtifactStore
     PlaybackArtifactCleanupResult Cleanup(PlaybackArtifactCleanupOptions? options = null);
 
     PlaybackArtifactCleanupResult Clear();
+
+    void ProtectUntilIfManaged(string path, DateTimeOffset until, CancellationToken cancellationToken = default);
+
+    string CreatePlaylist(IReadOnlyList<PlaybackQueueItem> items, DateTimeOffset until, CancellationToken cancellationToken = default);
 }

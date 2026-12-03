@@ -1,6 +1,6 @@
 import { BrowserWindow, app, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { lstat, mkdir } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { ExportSessionStore } from './export-session';
 import path from 'node:path';
 import type {
   AppSettings,
@@ -42,7 +42,7 @@ import {
 import { developmentRendererUrl, packagedRendererUrl } from './renderer-protocol';
 import { ipcFailure } from '../shared/ipc-result';
 import type { TaskHistoryStore } from './task-history';
-import { boundedString as assertString, pathValue as assertPath, booleanValue as assertBoolean, boundedInteger as assertInteger } from './ipc-validation';
+import { boundedString as assertString, pathValue as assertPath, booleanValue as assertBoolean, boundedInteger as assertInteger, validateStringArray } from './ipc-validation';
 
 const allowedSettingKeys = new Set<keyof AppSettings>([
   'rootPath', 'rememberRootPath', 'scanOnStartup', 'includeIncomplete', 'keyword', 'splitKeywords', 'anyKeywords',
@@ -65,27 +65,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
     onDestroyed(): void;
   };
   const activeRequests = new Map<number, SenderState>();
-  type ExportSession = {
-    id: string;
-    sender: IpcMainInvokeEvent['sender'];
-    rootPath: string;
-    targets: SelectionTarget[];
-    indexToken: string;
-    includeIncomplete: boolean;
-    outputPath?: string;
-    approved: Set<string>;
-    requested: Set<string>;
-    busy: boolean;
-    onDestroyed(): void;
-  };
-  const exportSessions = new Map<number, ExportSession>();
-  const latestPublishedExport = new WeakMap<IpcMainInvokeEvent['sender'], { id: string; path: string }>();
-  const clearExportSession = (senderId: number) => {
-    const session = exportSessions.get(senderId);
-    if (!session) return;
-    session.sender.removeListener('destroyed', session.onDestroyed);
-    exportSessions.delete(senderId);
-  };
+  const exportSessions = new ExportSessionStore();
   const handlers: Array<[string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown]> = [];
   // Include the entire IPC invocation, including native dialogs before a Host
   // call starts. Host-call tracking alone leaves a reload race in those gaps.
@@ -162,7 +142,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
     if (pendingInvocations.get(event.sender.id) || activeRequests.get(event.sender.id)?.calls.size) return false;
     // Unknown outcomes remain in activeRequests and are restored after reload.
     // Reload must never acknowledge them or replay the original operation.
-    clearExportSession(event.sender.id);
+    exportSessions.clear(event.sender.id);
     event.sender.reload();
     return true;
   });
@@ -174,8 +154,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
     assertTrusted(event);
     const id = assertNonEmptyString(taskId, 'taskId', 128);
     if (action !== 'copy' && action !== 'open') throw new TypeError('导出目录操作无效。');
-    const recent = latestPublishedExport.get(event.sender);
-    const directory = recent?.id === id ? recent.path : await history?.publishedExportPath(id);
+    const directory = exportSessions.latestPublishedPath(event.sender, id) ?? await history?.publishedExportPath(id);
     if (!directory || !path.isAbsolute(directory) || directory.includes('\0')) throw new Error('无法找到这次导出的发布记录。');
     if (action === 'copy') {
       clipboard.writeText(directory);
@@ -439,57 +418,25 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
     const validatedTargets = validateTargets(targets);
     const incomplete = assertBoolean(includeIncomplete, 'includeIncomplete');
     const validatedToken = assertNonEmptyString(indexToken, 'indexToken', 128);
-    const senderId = event.sender.id;
-    let session = exportSessions.get(senderId);
-    if (session?.busy) throw new Error('此窗口的导出尚未结束。');
-    if (confirmation !== undefined) {
-      if (!isRecord(confirmation) || !session || session.sender !== event.sender ||
-          confirmation.id !== session.id || session.rootPath !== validatedRoot || session.indexToken !== validatedToken ||
-          session.includeIncomplete !== incomplete || JSON.stringify(session.targets) !== JSON.stringify(validatedTargets))
-        throw new TypeError('导出确认已失效或与原始目标不一致。');
-      const approvals = validateStringArray(confirmation.approvals, 'approvals', 10_000, 64);
-      if (approvals.some(token => !/^[0-9a-f]{64}$/.test(token) ||
-          (!session!.requested.has(token) && !session!.approved.has(token))))
-        throw new TypeError('导出确认包含未请求的转码许可。');
-      if (new Set([...session.approved, ...approvals]).size > 10_000) throw new TypeError('转码许可数量超出限制。');
-      for (const token of approvals) session.approved.add(token);
-    } else {
-      clearExportSession(senderId);
-      const onDestroyed = () => clearExportSession(senderId);
-      session = { id: randomUUID(), sender: event.sender, rootPath: validatedRoot, targets: validatedTargets,
-        indexToken: validatedToken, includeIncomplete: incomplete, approved: new Set(), requested: new Set(), busy: false, onDestroyed };
-      exportSessions.set(senderId, session);
-      event.sender.once('destroyed', onDestroyed);
-    }
-    session.busy = true;
+    const session = exportSessions.begin(event.sender, {
+      rootPath: validatedRoot, targets: validatedTargets, includeIncomplete: incomplete, indexToken: validatedToken,
+    }, confirmation);
     try {
-      if (!session.outputPath) {
-        const outputPath = await chooseExportDestination(event, getWindow, suggestedName, 'media-directory');
-        if (!outputPath || event.sender.isDestroyed() || exportSessions.get(senderId) !== session) {
-          if (exportSessions.get(senderId) === session) clearExportSession(senderId);
-          return null;
-        }
-        session.outputPath = outputPath;
-      }
+      const outputPath = session.outputPath ?? exportSessions.setDestination(session,
+        await chooseExportDestination(event, getWindow, suggestedName, 'media-directory'));
+      if (!outputPath) return null;
       const call = host('export', {
         rootPath: session.rootPath,
         indexToken: session.indexToken,
         targets: session.targets.map(target => ({ avid: target.avid, ...(target.pageIndexes ? { pageIndexes: target.pageIndexes } : {}) })),
-        outputPath: session.outputPath,
+        outputPath,
         includeIncomplete: session.includeIncomplete,
         transcodeApprovals: [...session.approved],
       });
       const result = validateExportBatchResult(await track(event, call));
-      if (exportSessions.get(senderId) !== session) return result;
-      if (result.published && result.outputPath) {
-        latestPublishedExport.set(event.sender, { id: call.id, path: result.outputPath });
-        clearExportSession(senderId);
-        return { ...result, taskId: call.id };
-      }
-      session.requested = new Set(result.transcodeRequirements?.map(item => item.approvalToken) ?? []);
-      return { ...result, confirmationId: session.id };
+      return exportSessions.complete(event.sender, session, call.id, result);
     } finally {
-      session.busy = false;
+      exportSessions.finish(session);
     }
   });
   handle(channels.exportDiagnostics, async (event, suggestedName, rootPath) => {
@@ -548,7 +495,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
     }
   };
   const onUnavailable = (message: string) => {
-    for (const senderId of exportSessions.keys()) clearExportSession(senderId);
+    exportSessions.clearAll();
     getWindow()?.webContents.send(channels.unavailable, message);
   };
   bridge.on('event', onEvent);
@@ -562,7 +509,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
       for (const call of state.calls.values()) call.cancel();
     }
     activeRequests.clear();
-    for (const senderId of exportSessions.keys()) clearExportSession(senderId);
+    exportSessions.clearAll();
     bridge.off('event', onEvent);
     bridge.off('unavailable', onUnavailable);
     bridge.off('operation-state', onOperationState);
@@ -686,13 +633,6 @@ function validateTargets(value: unknown): SelectionTarget[] {
     }
     return { avid, pageIndexes };
   });
-}
-
-function validateStringArray(value: unknown, name: string, maximumCount: number, maximumLength: number): string[] {
-  if (!Array.isArray(value) || value.length > maximumCount) {
-    throw new TypeError(`${name} 必须是最多包含 ${maximumCount} 项的数组。`);
-  }
-  return value.map((item) => assertString(item, name, maximumLength));
 }
 
 function validateNonEmptyStringArray(value: unknown, name: string, maximumCount = 1_000): string[] {

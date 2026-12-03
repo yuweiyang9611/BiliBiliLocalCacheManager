@@ -22,3 +22,10 @@ export function boundedInteger(value: unknown, name: string, minimum: number, ma
     invalid(`${name} 必须是 ${minimum}–${maximum} 之间的整数`);
   return value as number;
 }
+
+export function validateStringArray(value: unknown, name: string, maximumCount: number, maximumLength: number): string[] {
+  if (!Array.isArray(value) || value.length > maximumCount) {
+    throw new TypeError(`${name} 必须是最多包含 ${maximumCount} 项的数组。`);
+  }
+  return value.map((item) => boundedString(item, name, maximumLength));
+}
