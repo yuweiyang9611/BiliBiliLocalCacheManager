@@ -26,8 +26,54 @@ public sealed class ExportMaterializationTests : IDisposable
         Assert.True(processor.Encoded);
     }
 
-    private CachePlaybackPlan Plan(string source) => CachePlaybackPlan.Playable(123, "Title", 1, "Part", "c_1", _root,
+    private CachePlaybackPlan Plan(string source, int pageIndex = 1) => CachePlaybackPlan.Playable(123, "Title", pageIndex, "Part", "c_1", _root,
         "Dash", CachePlaybackMaterialKind.DashPair, [source]);
+
+    [Fact]
+    public async Task PendingRequirements_StayBoundedWithoutAnySuccessfulExports()
+    {
+        const int limit = 4;
+        Directory.CreateDirectory(_root);
+        var source = Path.Combine(_root, "audio.m4s");
+        await File.WriteAllTextAsync(source, "original");
+        var processor = new AudioProcessor();
+        var service = new CacheExportService(new PlaybackArtifactStore(Path.Combine(_root, "artifacts")), processor, limit);
+
+        await Task.WhenAll(Enumerable.Range(1, 32).Select(async pageIndex =>
+        {
+            await Assert.ThrowsAsync<ExportTranscodeRequiredException>(
+                () => service.MaterializeAsync(Plan(source, pageIndex), [], null, default));
+            Assert.InRange(service.PendingRequirementCount, 1, limit);
+        }));
+
+        Assert.False(processor.Encoded);
+    }
+
+    [Fact]
+    public async Task EvictedRequirement_RejectsOldApprovalAndExportsWithFreshApproval()
+    {
+        Directory.CreateDirectory(_root);
+        var source = Path.Combine(_root, "audio.m4s");
+        await File.WriteAllTextAsync(source, "original");
+        var processor = new AudioProcessor();
+        var service = new CacheExportService(new PlaybackArtifactStore(Path.Combine(_root, "artifacts")), processor, requirementLimit: 1);
+        var plan = Plan(source);
+
+        var expired = await Assert.ThrowsAsync<ExportTranscodeRequiredException>(
+            () => service.MaterializeAsync(plan, [], null, default));
+        await Assert.ThrowsAsync<ExportTranscodeRequiredException>(
+            () => service.MaterializeAsync(Plan(source, pageIndex: 2), [], null, default));
+
+        var renewed = await Assert.ThrowsAsync<ExportTranscodeRequiredException>(
+            () => service.MaterializeAsync(plan, [expired.Requirement.ApprovalToken], null, default));
+        Assert.NotEqual(expired.Requirement.ApprovalToken, renewed.Requirement.ApprovalToken);
+        Assert.False(processor.Encoded);
+
+        var exported = await service.MaterializeAsync(plan, [renewed.Requirement.ApprovalToken], null, default);
+        Assert.True(exported.Succeeded);
+        Assert.True(processor.Encoded);
+        await service.ValidatePreparedAsync(plan, exported, null, default);
+    }
 
     [Fact]
     public async Task ReusedArtifact_StillRequiresConsentAndRejectsChangedSource()

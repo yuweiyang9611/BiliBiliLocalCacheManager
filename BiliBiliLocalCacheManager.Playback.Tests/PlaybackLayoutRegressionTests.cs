@@ -11,6 +11,26 @@ namespace BiliBiliLocalCacheManager.Playback.Tests;
 public sealed class PlaybackLayoutRegressionTests
 {
     [Fact]
+    public void DefaultConstructors_UseTheSameLayoutAndMaterializationStrategies()
+    {
+        var defaultService = new CachePlaybackService();
+        var customStoreService = new CachePlaybackService(new PlaybackArtifactStore(
+            Path.Combine(Path.GetTempPath(), "playback-defaults-" + Guid.NewGuid().ToString("N"))));
+
+        Assert.Equal(defaultService.LayoutHandlers.Select(handler => handler.GetType()),
+            customStoreService.LayoutHandlers.Select(handler => handler.GetType()));
+
+        foreach (var kind in Enum.GetValues<CachePlaybackMaterialKind>().Distinct())
+        {
+            var plan = kind == CachePlaybackMaterialKind.Unavailable
+                ? CachePlaybackPlan.Unavailable(100, "Fixture", 1, "Part", "c_1", "", "Unknown", "Unavailable")
+                : CachePlaybackPlan.Playable(100, "Fixture", 1, "Part", "c_1", "", "Fixture", kind, ["media"]);
+            Assert.Equal(kind != CachePlaybackMaterialKind.Unavailable, defaultService.Materializer.CanHandle(plan));
+            Assert.Equal(defaultService.Materializer.CanHandle(plan), customStoreService.Materializer.CanHandle(plan));
+        }
+    }
+
+    [Fact]
     public void DirectoryPipeline_ShouldRecognizeNewDash()
     {
         using var fixture = new CacheDirectoryFixture("c_1");

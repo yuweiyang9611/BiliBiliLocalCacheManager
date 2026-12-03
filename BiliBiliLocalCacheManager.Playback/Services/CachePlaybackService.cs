@@ -11,21 +11,11 @@ public sealed partial class CachePlaybackService : ICachePlaybackService
     private readonly IPlaybackMaterializer _materializer;
     private readonly IPlaybackLauncher _launcher;
 
+    internal IReadOnlyList<ICachePlaybackLayoutHandler> LayoutHandlers => _handlers;
+    internal IPlaybackMaterializer Materializer => _materializer;
+
     public CachePlaybackService()
-        : this(
-            [
-                new HybridCLegacyCachePlaybackLayoutHandler(),
-                new NewDashCachePlaybackLayoutHandler(),
-                new MidDashCachePlaybackLayoutHandler(),
-                new LegacyLuaCachePlaybackLayoutHandler()
-            ],
-            new CompositePlaybackMaterializer(
-            [
-                new SingleFilePlaybackMaterializer(),
-                    new OrderedPairPlaybackMaterializer(),
-                    new DashPairPlaybackMaterializer()
-            ]),
-            new SystemPlaybackLauncher())
+        : this(PlaybackArtifactStore.Shared)
     {
     }
 
