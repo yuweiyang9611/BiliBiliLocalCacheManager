@@ -500,7 +500,14 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
       outputPath,
       ...(rootPath === undefined || rootPath === '' ? {} : { rootPath: assertPath(rootPath, 'rootPath') }),
     });
-    return validateDiagnosticsExport(await track(event, call));
+    const result = validateDiagnosticsExport(await track(event, call));
+    const expected = path.resolve(outputPath);
+    const actual = path.resolve(result.outputPath);
+    const same = process.platform === 'win32'
+      ? actual.toLowerCase() === expected.toLowerCase()
+      : actual === expected;
+    if (!same) throw new TypeError('diagnostics.export.outputPath 与所选导出位置不一致。');
+    return result;
   });
   handle(channels.desktopInfo, (event): DesktopInfo => {
     assertTrusted(event);

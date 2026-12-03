@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type {
   AppSettings,
   ArtifactCleanupResult,
@@ -88,12 +89,26 @@ export function validateScanResult(value: unknown): ScanResult {
 
 export function validateScanIssueLocation(value: unknown) {
   const source = record(value, 'scan.issueLocation');
-  return { path: pathValue(source.path, 'scan.issueLocation.path', invalid) };
+  return { path: absolutePath(source.path, 'scan.issueLocation.path') };
 }
 
 export function validateDiagnosticsExport(value: unknown) {
   const source = record(value, 'diagnostics.export');
-  return { outputPath: pathValue(source.outputPath, 'diagnostics.export.outputPath', invalid) };
+  return { outputPath: absolutePath(source.outputPath, 'diagnostics.export.outputPath') };
+}
+
+function absolutePath(value: unknown, name: string): string {
+  const result = pathValue(value, name, invalid);
+  if (!isFullyQualifiedPath(result)) invalid(`${name} 必须是完整绝对路径`);
+  return result;
+}
+
+function isFullyQualifiedPath(candidate: string): boolean {
+  if (!path.isAbsolute(candidate)) return false;
+  if (process.platform === 'win32') {
+    return /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(candidate);
+  }
+  return candidate.startsWith('/');
 }
 
 function mediaFailures(value: unknown): MediaFailure[] {

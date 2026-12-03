@@ -379,9 +379,14 @@ describe('IPC Host contract wiring', () => {
     await expect(invoke(channels.exportDiagnostics, trustedEvent(34), 'report.zip')).resolves.toEqual({ outputPath });
   });
 
-  it('rejects an oversized diagnostics output path', async () => {
+  it.each([
+    { label: 'oversized', returned: 'x'.repeat(32_769) },
+    { label: 'relative', returned: 'report.zip' },
+    { label: 'mismatched', returned: path.resolve('other-report.zip') },
+    ...(process.platform === 'win32' ? [{ label: 'drive-relative', returned: '\\report.zip' }] : []),
+  ])('rejects invalid diagnostics output path ($label)', async ({ returned }) => {
     electronMocks.showSaveDialog.mockResolvedValue({ canceled: false, filePath: path.resolve('report.zip') });
-    const fake = createImmediateBridge({ 'diagnostics.export': { outputPath: 'x'.repeat(32_769) } });
+    const fake = createImmediateBridge({ 'diagnostics.export': { outputPath: returned } });
     unregister = registerIpc(fake.bridge, () => null);
     await expect(invoke(channels.exportDiagnostics, trustedEvent(34), 'report.zip'))
       .rejects.toThrow(/diagnostics\.export\.outputPath/);
@@ -396,7 +401,15 @@ describe('IPC Host contract wiring', () => {
     expect(electronMocks.openPath).toHaveBeenCalledWith(location);
   });
 
-  it.each([null, {}, { path: 42 }, { path: ' ' }, { path: 'cache\0issue' }])(
+  it.each([
+    null,
+    {},
+    { path: 42 },
+    { path: ' ' },
+    { path: 'cache\0issue' },
+    { path: 'cache/issue' },
+    ...(process.platform === 'win32' ? [{ path: '\\cache\\issue' }, { path: 'C:cache\\issue' }] : []),
+  ])(
     'rejects malformed scan issue locations before opening a directory (%j)', async response => {
       const fake = createImmediateBridge({ 'scan.issueLocation': response });
       unregister = registerIpc(fake.bridge, () => null);

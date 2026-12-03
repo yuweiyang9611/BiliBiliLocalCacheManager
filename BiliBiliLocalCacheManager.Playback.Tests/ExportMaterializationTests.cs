@@ -72,6 +72,11 @@ public sealed class ExportMaterializationTests : IDisposable
         Assert.Equal(first.Requirement.ApprovalToken, again.Requirement.ApprovalToken);
         Assert.False(processor.Encoded);
 
+        // Evict page 1 again so the final export proves an approval works even when the entry is absent from cache.
+        await Assert.ThrowsAsync<ExportTranscodeRequiredException>(
+            () => service.MaterializeAsync(Plan(source, pageIndex: 2), [], null, default));
+        Assert.Equal(1, service.PendingRequirementCount);
+
         // The approval given before eviction is still honored, so the user is not prompted twice.
         var exported = await service.MaterializeAsync(plan, [first.Requirement.ApprovalToken], null, default);
         Assert.True(exported.Succeeded);
