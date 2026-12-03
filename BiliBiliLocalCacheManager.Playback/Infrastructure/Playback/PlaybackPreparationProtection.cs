@@ -1,8 +1,10 @@
+using BiliBiliLocalCacheManager.Playback.Contracts;
+
 namespace BiliBiliLocalCacheManager.Playback.Infrastructure.Playback;
 
 public sealed class PlaybackPreparationProtection : IAsyncDisposable
 {
-    private readonly PlaybackArtifactStore _store;
+    private readonly IPlaybackArtifactStore _store;
     private readonly TimeProvider _clock;
     private readonly object _sync = new();
     private readonly HashSet<string> _paths = new(PlaybackFileSystem.PathComparer);
@@ -14,7 +16,7 @@ public sealed class PlaybackPreparationProtection : IAsyncDisposable
     private bool _stopped;
     private int _refreshing;
 
-    public PlaybackPreparationProtection(PlaybackArtifactStore store, CancellationToken cancellationToken = default,
+    public PlaybackPreparationProtection(IPlaybackArtifactStore store, CancellationToken cancellationToken = default,
         TimeProvider? timeProvider = null)
     {
         _store = store;

@@ -19,6 +19,8 @@ All notable changes to this project are documented in this file.
 - The Desktop Host depends on the index builder and uses injected storage and trash statistics services. Permanent purge support is decided in one place.
 - Default playback layout handlers and materializers are defined once. The development renderer URL is defined once for window loading and trusted IPC senders.
 - The renderer recovery E2E fixture is type-checked against the desktop API, so a missing method fails type checking.
+- Extract library search scheduling and export confirmation session management into dedicated renderer and main-process modules (`useLibrarySearch` and `ExportSessionStore`).
+- Route playback artifact protection and playlist creation through `IPlaybackArtifactStore`, and decouple `JsonLineRpcServer` from `DesktopHostApplication` via `IJsonLineRpcHandler`.
 
 ## [0.6.2] - 2026-11-29
 

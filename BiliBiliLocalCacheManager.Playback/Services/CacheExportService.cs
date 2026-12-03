@@ -40,7 +40,7 @@ public sealed class CacheExportService : ICacheExportMaterializationService
     public async Task<PlaybackMaterializationResult> MaterializeAsync(CachePlaybackPlan plan,
         IReadOnlyCollection<string> approvals, IProgress<PlaybackPreparationProgress>? progress, CancellationToken cancellationToken)
     {
-        await using var protection = new PlaybackPreparationProtection(new PlaybackArtifactStore(_artifactStore.RootDirectory), cancellationToken);
+        await using var protection = new PlaybackPreparationProtection(_artifactStore, cancellationToken);
         try
         {
             var result = await MaterializeCoreAsync(plan, approvals, progress, protection).ConfigureAwait(false);

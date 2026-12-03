@@ -16,7 +16,7 @@ using PlaybackContracts = BiliBiliLocalCacheManager.Playback.Contracts;
 
 namespace BiliBiliLocalCacheManager.Desktop.Host;
 
-internal sealed partial class DesktopHostApplication
+internal sealed partial class DesktopHostApplication : IJsonLineRpcHandler
 {
     internal const int ProtocolVersion = 3;
     private const int DefaultPageSize = 100;

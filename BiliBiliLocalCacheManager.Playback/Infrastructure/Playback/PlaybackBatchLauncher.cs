@@ -3,7 +3,7 @@ using BiliBiliLocalCacheManager.Playback.Models;
 
 namespace BiliBiliLocalCacheManager.Playback.Infrastructure.Playback;
 
-public sealed class PlaybackBatchLauncher(PlaybackArtifactStore store, IPlaybackLauncher launcher) : IPlaybackBatchLauncher
+public sealed class PlaybackBatchLauncher(IPlaybackArtifactStore store, IPlaybackLauncher launcher) : IPlaybackBatchLauncher
 {
     public PlaybackLaunchResult LaunchBatch(IReadOnlyList<PlaybackQueueItem> items,
         PlaybackLaunchOptions? options = null, CancellationToken cancellationToken = default)

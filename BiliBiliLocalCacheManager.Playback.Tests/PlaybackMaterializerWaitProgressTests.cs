@@ -89,6 +89,11 @@ public sealed class PlaybackMaterializerWaitProgressTests
 
         public PlaybackArtifactCleanupResult Clear() =>
             new(0, 0, 0, 0);
+
+        public void ProtectUntilIfManaged(string path, DateTimeOffset until, CancellationToken cancellationToken = default) { }
+
+        public string CreatePlaylist(IReadOnlyList<PlaybackQueueItem> items, DateTimeOffset until, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 
     private sealed class UnexpectedTranscoder : IFfmpegTranscoder

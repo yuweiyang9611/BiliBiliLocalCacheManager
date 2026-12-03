@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { AppSettings, CacheDetails, CacheEntry, DesktopCapabilities, DesktopInfo, HostHealth, OperationState, PlayerPreference, SearchRequest, SelectionTarget, StorageSnapshot, TrashEntry, TrashPage as TrashPageResult, ScanResult, MediaFailure, ExportConfirmation, ExportTranscodeRequirement } from '../shared/contracts';
+import type { AppSettings, CacheDetails, CacheEntry, CachePage, DesktopCapabilities, DesktopInfo, HostHealth, OperationState, PlayerPreference, SearchRequest, SelectionTarget, StorageSnapshot, TrashEntry, TrashPage as TrashPageResult, ScanResult, MediaFailure, ExportConfirmation, ExportTranscodeRequirement } from '../shared/contracts';
 import { DEFAULT_CACHE_PAGE_SIZE, defaultSettings, emptyStorage } from '../shared/contracts';
 import { Icon, type IconName } from './components/Icon';
 import { buildPlaybackRetryTargets } from './playback-retry-targets';
@@ -13,10 +13,11 @@ import { SelectionList } from './components/SelectionList';
 import { ConfirmationDialog, type Confirmation } from './components/ConfirmationDialog';
 import { useShortcuts } from './hooks/useShortcuts';
 import { useLibrarySelection } from './hooks/useLibrarySelection';
+import { useLibrarySearch } from './hooks/useLibrarySearch';
 import type { Page, Notice, Activity, CachePageState } from './ui-types';
 import { safeName, dateStamp, formatBytes, diskOutcomeKind, diskOutcomeMessage, artifactCleanupMessage } from './display';
 import { Modal } from './components/Common';
-import { LibraryPage, type InterruptedSearch } from './pages/LibraryPage';
+import { LibraryPage } from './pages/LibraryPage';
 import { StoragePage } from './pages/StoragePage';
 import { TrashPage } from './pages/TrashPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -31,7 +32,6 @@ type RootBoundState<T> = { rootPath: string | null; value: T; failed?: boolean }
 type StorageState = { key: string; value: StorageSnapshot | null };
 type LegacySettingsMigration = { rootPath: string };
 type IndexBinding = { rootPath: string; includeIncomplete: boolean; indexToken: string };
-type QueuedSearch = { revision: number; request: SearchRequest };
 type BootstrapStatus = 'loading' | 'ready' | 'failed';
 type StartupScanStatus = 'not-required' | 'running' | 'completed' | 'failed' | 'cancelled';
 type BatchReport = {
@@ -96,8 +96,6 @@ export function App() {
   const [busy, setBusy] = useState<string | null>('正在连接 Desktop Host…');
   const [inspectionBusy, setInspectionBusy] = useState<string | null>(null);
   const inspectionInFlight = useRef(false);
-  const [searching, setSearching] = useState(false);
-  const [libraryQueryState, setLibraryQueryState] = useState<'idle' | 'pending' | InterruptedSearch>('idle');
   const [libraryResultsCleared, setLibraryResultsCleared] = useState(false);
   const [operationStates, setOperationStates] = useState<Record<string, OperationState>>({});
   const blockedOperations = useRef(false);
@@ -117,13 +115,6 @@ export function App() {
   const [undoDeleteBatch, setUndoDeleteBatch] = useState<UndoDeleteBatch | null>(null);
   const noticeId = useRef(0);
   const searchInput = useRef<HTMLInputElement>(null);
-  const searchWasActive = useRef(false);
-  const searchTimer = useRef<number | undefined>(undefined);
-  const pendingSearch = useRef<QueuedSearch | null>(null);
-  const latestSearchRevision = useRef(0);
-  const displayedSearch = useRef<SearchRequest | null>(null);
-  const activeSearch = useRef<SearchRequest | null>(null);
-  const resumePendingSearch = useRef<() => void>(() => undefined);
   const operationInFlight = useRef(true);
   const allowReadOnly = useRef(false);
   const detailsRevision = useRef(0);
@@ -154,8 +145,6 @@ export function App() {
     includeAvid: settings.includeAvid,
     caseSensitive: settings.caseSensitive,
   };
-  const searchContextRef = useRef({ hasActiveIndex, request: currentSearchRequest });
-  useLayoutEffect(() => { searchContextRef.current = { hasActiveIndex, request: currentSearchRequest }; });
 
   const notify = useCallback((kind: Notice['kind'], message: string) => {
     const id = ++noticeId.current;
@@ -164,44 +153,67 @@ export function App() {
     window.setTimeout(() => setNotices((current) => current.filter((item) => item.id !== id)), 4_500);
   }, []);
 
+  const searchHandlersRef = useRef({
+    onResults: (_result: CachePage, _preserveSelection: boolean) => undefined as void,
+    onStaleIndex: () => undefined as void,
+  });
+  const librarySearch = useLibrarySearch({
+    enabled: initialized && !legacySettingsMigration,
+    hasActiveIndex,
+    request: currentSearchRequest,
+    isBlocked: () => operationInFlight.current && !allowReadOnly.current,
+    isOperationInFlight: () => operationInFlight.current,
+    onResults: (result, preserveSelection) => searchHandlersRef.current.onResults(result, preserveSelection),
+    onStaleIndex: () => searchHandlersRef.current.onStaleIndex(),
+    onNotify: notify,
+  });
+  const {
+    searching,
+    libraryQueryState,
+    search,
+    discardSearch,
+    invalidateSearch,
+    clearSearch,
+    resetPendingSearch,
+    resetQueryState,
+    noteSettingChanged,
+    cancelActiveSearch,
+    resumePendingSearch,
+  } = librarySearch;
+
   const replaceLibraryItems = useCallback((nextItems: CacheEntry[] = [], page?: CachePageState, preserveSelection = false) => {
     void cacheManager.cancelCacheDetails().catch(() => undefined);
     setItems(nextItems);
     setCachePage(page ?? { ...initialCachePage, totalItems: nextItems.length });
-    setLibraryQueryState('idle');
+    resetQueryState(!preserveSelection);
     setLibraryResultsCleared(false);
-    if (!preserveSelection) { clearSelection(); displayedSearch.current = null; }
+    if (!preserveSelection) clearSelection();
     setFocusedId(null);
     setFocusedDetails(null);
     setDetailsOffset(0);
     detailsRevision.current += 1;
     setDetailsLoading(false);
-  }, [clearSelection]);
-
-  const discardSearch = useCallback(() => {
-    window.clearTimeout(searchTimer.current);
-    void cacheManager.cancelSearch().catch(() => undefined);
-    activeSearch.current = null;
-    setSearching(false);
-    setLibraryQueryState('idle');
-    latestSearchRevision.current += 1;
-    pendingSearch.current = null;
-  }, []);
+  }, [clearSelection, resetQueryState]);
 
   const invalidateIndex = useCallback(() => {
-    discardSearch();
+    invalidateSearch();
     setScanReport(null);
-    searchWasActive.current = false;
     setIndexBinding(null);
     replaceLibraryItems();
-  }, [discardSearch, replaceLibraryItems]);
+  }, [invalidateSearch, replaceLibraryItems]);
+
+  useLayoutEffect(() => {
+    searchHandlersRef.current = {
+      onResults: (result, preserveSelection) => replaceLibraryItems(result.items, result, preserveSelection),
+      onStaleIndex: invalidateIndex,
+    };
+  }, [invalidateIndex, replaceLibraryItems]);
 
   const clearLibrary = useCallback(() => {
-    discardSearch();
-    searchWasActive.current = Boolean(searchContextRef.current.request.keyword);
+    clearSearch();
     replaceLibraryItems();
     setLibraryResultsCleared(true);
-  }, [discardSearch, replaceLibraryItems]);
+  }, [clearSearch, replaceLibraryItems]);
 
   const invalidateRootViews = useCallback(() => {
     setTrashSnapshot(null);
@@ -248,9 +260,9 @@ export function App() {
       operationInFlight.current = false;
       allowReadOnly.current = false;
       setBusy(null);
-      resumePendingSearch.current();
+      resumePendingSearch();
     }
-  }, [invalidateIndex, notify]);
+  }, [invalidateIndex, notify, resumePendingSearch]);
 
   const inspect = useCallback(async <T,>(label: string, operation: () => Promise<T>): Promise<T | undefined> => {
     if (inspectionInFlight.current || (operationInFlight.current && !blockedOperations.current)) return undefined;
@@ -380,14 +392,14 @@ export function App() {
         operationInFlight.current = false;
         setBusy(null);
         setInitialized(true);
-        resumePendingSearch.current();
+        resumePendingSearch();
       }
     })();
     return () => {
       disposed = true; unsubscribeUnavailable(); observedStates.dispose();
       void cacheManager.cancelSearch().catch(() => undefined);
     };
-  }, [applyScanResult, invalidateIndex, notify, replaceLibraryItems]);
+  }, [applyScanResult, invalidateIndex, notify, replaceLibraryItems, resumePendingSearch]);
 
   const focusedItem = useMemo(
     () => items.find((item) => item.id === focusedId || item.avid === focusedId) ?? null,
@@ -488,103 +500,17 @@ export function App() {
     applyScanResult(activeRootPath, includeIncomplete, result);
   }, [applyScanResult, activeRootPath, canSaveSettings, invalidateIndex, notify, run, settings.includeIncomplete]);
 
-  const drainSearchQueue = useCallback(async () => {
-    if ((operationInFlight.current && !allowReadOnly.current) || !pendingSearch.current) return;
-    const queued = pendingSearch.current;
-    pendingSearch.current = null;
-    activeSearch.current = queued.request;
-    setSearching(true);
-    try {
-      const result = await cacheManager.search(queued.request);
-      const context = searchContextRef.current;
-      if (queued.revision === latestSearchRevision.current && context.hasActiveIndex &&
-          sameSearchRequest(context.request, queued.request)) {
-        const sameDisplayedQuery = displayedSearch.current
-          ? sameSearchRequest(displayedSearch.current, queued.request) : queued.request.keyword === '';
-        replaceLibraryItems(result.items, result, sameDisplayedQuery);
-        displayedSearch.current = queued.request;
-      }
-    } catch (error) {
-      if (queued.revision !== latestSearchRevision.current || !searchContextRef.current.hasActiveIndex ||
-          !sameSearchRequest(searchContextRef.current.request, queued.request)) return;
-      if (isStaleIndexError(error)) {
-        invalidateIndex();
-        notify('info', '缓存索引已失效，请重新扫描。');
-      } else {
-        setLibraryQueryState({ status: isCancellationError(error) ? 'cancelled' : 'failed',
-          displayedKeyword: displayedSearch.current?.keyword ?? '', offset: queued.request.offset });
-        if (!isCancellationError(error)) notify('error', describeError(error));
-      }
-    } finally {
-      if (queued.revision === latestSearchRevision.current) {
-        activeSearch.current = null;
-        setSearching(false);
-      }
-    }
-  }, [invalidateIndex, notify, replaceLibraryItems]);
-  useLayoutEffect(() => { resumePendingSearch.current = () => { void drainSearchQueue(); }; }, [drainSearchQueue]);
-
-  const search = useCallback(async (offset = 0) => {
-    if (!hasActiveIndex) {
-      notify('info', '请先扫描当前缓存目录，再进行搜索。');
-      return;
-    }
-    const request = { ...searchContextRef.current.request, offset };
-    window.clearTimeout(searchTimer.current);
-    searchWasActive.current = Boolean(request.keyword);
-    const revision = ++latestSearchRevision.current;
-    pendingSearch.current = { revision, request };
-    setLibraryQueryState('pending');
-    resumePendingSearch.current();
-  }, [hasActiveIndex, notify]);
-
-  useEffect(() => {
-    if (!initialized || legacySettingsMigration || !hasActiveIndex) return;
-    const hasKeyword = Boolean(settings.keyword.trim());
-    if (!hasKeyword && !searchWasActive.current) return;
-    const timer = window.setTimeout(() => { void search(); }, 350);
-    searchTimer.current = timer;
-    return () => window.clearTimeout(timer);
-  }, [
-    hasActiveIndex,
-    indexBinding?.indexToken,
-    initialized,
-    legacySettingsMigration,
-    search,
-    settings.anyKeywords,
-    settings.caseSensitive,
-    settings.includeAvid,
-    settings.includeBvid,
-    settings.includeOwnerName,
-    settings.includePartName,
-    settings.keyword,
-    settings.matchMode,
-    settings.splitKeywords,
-  ]);
-
   useEffect(() => {
     if (hasActiveIndex) return;
     if (indexBinding) {
       invalidateIndex();
       return;
     }
-    latestSearchRevision.current += 1;
-    pendingSearch.current = null;
-    searchWasActive.current = false;
-  }, [activeRootPath, hasActiveIndex, indexBinding, invalidateIndex, settings.includeIncomplete]);
+    resetPendingSearch();
+  }, [activeRootPath, hasActiveIndex, indexBinding, invalidateIndex, resetPendingSearch, settings.includeIncomplete]);
 
   const cancelCurrentOperation = useCallback(async () => {
-    if (activeSearch.current && !operationInFlight.current) {
-      const offset = sameSearchRequest(activeSearch.current, searchContextRef.current.request) ? activeSearch.current.offset : 0;
-      window.clearTimeout(searchTimer.current);
-      latestSearchRevision.current += 1;
-      pendingSearch.current = null;
-      activeSearch.current = null;
-      setSearching(false);
-      setLibraryQueryState({ status: 'cancelled', displayedKeyword: displayedSearch.current?.keyword ?? '', offset });
-      await cacheManager.cancelSearch().catch(error => notify('error', describeError(error)));
-      return;
-    }
+    if (await cancelActiveSearch()) return;
     if (detailsLoading) {
       detailsRevision.current += 1;
       setDetailsLoading(false);
@@ -594,15 +520,11 @@ export function App() {
     } catch (error) {
       notify('error', describeError(error));
     }
-  }, [detailsLoading, notify]);
+  }, [cancelActiveSearch, detailsLoading, notify]);
 
   const updateSetting = useCallback(<K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     clearSelection();
-    if (hasActiveIndex && key !== 'includeIncomplete' && (key === 'keyword' ? String(value).trim() || searchWasActive.current : settings.keyword.trim())) {
-      setLibraryQueryState('pending');
-    } else if (key === 'keyword' && !String(value).trim()) {
-      setLibraryQueryState('idle');
-    }
+    noteSettingChanged(key, value, settings.keyword);
     libraryEdits.current = { ...libraryEdits.current, [key]: value };
     setSettings((current) => ({ ...current, [key]: value }));
     setDraftEdits(current => {
@@ -611,7 +533,7 @@ export function App() {
       delete next[key];
       return next;
     });
-  }, [clearSelection, hasActiveIndex, settings.keyword]);
+  }, [clearSelection, noteSettingChanged, settings.keyword]);
 
   const play = useCallback(async (explicitTargets?: SelectionTarget[], retry?: BatchReport) => {
     if (retry && retry.indexToken !== currentIndexToken) return;
@@ -1194,19 +1116,6 @@ function errorNotice(error: unknown, cancelledMessage: string): readonly [Notice
 }
 function isStaleIndexError(error: unknown): boolean {
   return errorCode(error) === 'stale_index';
-}
-function sameSearchRequest(left: SearchRequest, right: SearchRequest): boolean {
-  return left.indexToken === right.indexToken &&
-    left.pageSize === right.pageSize &&
-    left.keyword === right.keyword &&
-    left.matchMode === right.matchMode &&
-    left.splitKeywords === right.splitKeywords &&
-    left.anyKeywords === right.anyKeywords &&
-    left.includePartName === right.includePartName &&
-    left.includeOwnerName === right.includeOwnerName &&
-    left.includeBvid === right.includeBvid &&
-    left.includeAvid === right.includeAvid &&
-    left.caseSensitive === right.caseSensitive;
 }
 function safeBootstrapError(error: string): string {
   return error

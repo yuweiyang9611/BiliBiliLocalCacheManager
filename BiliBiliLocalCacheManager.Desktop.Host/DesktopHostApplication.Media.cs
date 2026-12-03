@@ -28,8 +28,7 @@ internal sealed partial class DesktopHostApplication
         var failures = new List<MediaFailureDto>();
         var targets = OrderMediaTargets(index, selections, failures);
         var prepared = new List<(PlaybackQueueItem Item, BiliVideoCache Cache, int Page)>();
-        var store = new PlaybackArtifactStore(_artifactStore.RootDirectory);
-        await using var protection = new PlaybackPreparationProtection(store, cancellationToken);
+        await using var protection = new PlaybackPreparationProtection(_artifactStore, cancellationToken);
         PlaybackBatchResultDto ProtectionFailure() => new(0, failures.Concat(targets.Select(target =>
             new MediaFailureDto(target.Cache.Avid.ToString(), target.Page, BoundWireString(target.Cache.Title),
                 BoundWireString("Playback preparation protection failed: " + protection.Failure?.Message))))
@@ -69,7 +68,7 @@ internal sealed partial class DesktopHostApplication
         {
             try
             {
-                var launcher = new PlaybackBatchLauncher(store, _desktopPlaybackLauncher);
+                var launcher = new PlaybackBatchLauncher(_artifactStore, _desktopPlaybackLauncher);
                 var result = launcher.LaunchBatch(prepared.Select(value => value.Item).ToArray(),
                     new PlaybackLaunchOptions { PreferredPlayer = player }, protection.Token);
                 if (!result.Succeeded) throw new IOException(result.Message);
@@ -109,8 +108,7 @@ internal sealed partial class DesktopHostApplication
         string? stagingDirectory = null;
         ExportDirectoryGuard? stagingGuard = null;
         var exportService = _exportService ??= new CacheExportService(_artifactStore);
-        var store = new PlaybackArtifactStore(_artifactStore.RootDirectory);
-        await using var protection = new PlaybackPreparationProtection(store, cancellationToken, ExportProtectionTimeProviderForTesting);
+        await using var protection = new PlaybackPreparationProtection(_artifactStore, cancellationToken, ExportProtectionTimeProviderForTesting);
         var preparedCount = 0;
         var prepared = new List<(CachePlaybackPlan Plan, PlaybackMaterializationResult Result, string Output)>();
         var outputLeases = new List<FileStream>();
