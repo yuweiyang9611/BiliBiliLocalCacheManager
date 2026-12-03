@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { JsonObject } from '../shared/contracts';
+import { defaultSettings, type JsonObject } from '../shared/contracts';
 import { channels } from '../shared/channels';
 import type { DesktopHostBridge } from './host-bridge';
 import { TaskHistoryStore } from './task-history';
@@ -357,6 +357,66 @@ describe('IPC cancellable request tracking', () => {
 });
 
 describe('IPC Host contract wiring', () => {
+  it('returns the full settings after a partial update', async () => {
+    const response = { ...defaultSettings, includeIncomplete: true, rootPath: path.resolve('cache') };
+    const fake = createImmediateBridge({ 'settings.update': response });
+    unregister = registerIpc(fake.bridge, () => null);
+    await expect(invoke(channels.settingsUpdate, trustedEvent(34), { includeIncomplete: true })).resolves.toEqual(response);
+  });
+
+  it('rejects malformed settings returned after a valid update', async () => {
+    const fake = createImmediateBridge({ 'settings.update': { ...defaultSettings, includeIncomplete: 'yes' } });
+    unregister = registerIpc(fake.bridge, () => null);
+    await expect(invoke(channels.settingsUpdate, trustedEvent(34), { includeIncomplete: true }))
+      .rejects.toThrow(/settings\.update\.includeIncomplete/);
+  });
+
+  it('returns the validated diagnostics output path', async () => {
+    const outputPath = path.resolve('report.zip');
+    electronMocks.showSaveDialog.mockResolvedValue({ canceled: false, filePath: outputPath });
+    const fake = createImmediateBridge({ 'diagnostics.export': { outputPath, sizeBytes: 120, eventCount: 3 } });
+    unregister = registerIpc(fake.bridge, () => null);
+    await expect(invoke(channels.exportDiagnostics, trustedEvent(34), 'report.zip')).resolves.toEqual({ outputPath });
+  });
+
+  it.each([
+    { label: 'oversized', returned: 'x'.repeat(32_769) },
+    { label: 'relative', returned: 'report.zip' },
+    { label: 'mismatched', returned: path.resolve('other-report.zip') },
+    ...(process.platform === 'win32' ? [{ label: 'drive-relative', returned: '\\report.zip' }] : []),
+  ])('rejects invalid diagnostics output path ($label)', async ({ returned }) => {
+    electronMocks.showSaveDialog.mockResolvedValue({ canceled: false, filePath: path.resolve('report.zip') });
+    const fake = createImmediateBridge({ 'diagnostics.export': { outputPath: returned } });
+    unregister = registerIpc(fake.bridge, () => null);
+    await expect(invoke(channels.exportDiagnostics, trustedEvent(34), 'report.zip'))
+      .rejects.toThrow(/diagnostics\.export\.outputPath/);
+  });
+
+  it('opens the validated scan issue directory', async () => {
+    const location = path.resolve('cache', 'issue');
+    const fake = createImmediateBridge({ 'scan.issueLocation': { path: location } });
+    unregister = registerIpc(fake.bridge, () => null);
+    electronMocks.openPath.mockResolvedValue('');
+    await expect(invoke(channels.scanIssueLocation, trustedEvent(34), 'index-1', 0)).resolves.toBe(true);
+    expect(electronMocks.openPath).toHaveBeenCalledWith(location);
+  });
+
+  it.each([
+    null,
+    {},
+    { path: 42 },
+    { path: ' ' },
+    { path: 'cache\0issue' },
+    { path: 'cache/issue' },
+    ...(process.platform === 'win32' ? [{ path: '\\cache\\issue' }, { path: 'C:cache\\issue' }] : []),
+  ])(
+    'rejects malformed scan issue locations before opening a directory (%j)', async response => {
+      const fake = createImmediateBridge({ 'scan.issueLocation': response });
+      unregister = registerIpc(fake.bridge, () => null);
+      await expect(invoke(channels.scanIssueLocation, trustedEvent(34), 'index-1', 0)).rejects.toThrow(/scan\.issueLocation/);
+      expect(electronMocks.openPath).not.toHaveBeenCalled();
+    });
+
   it.each([
     { method: 'trash.move', channel: channels.trashMove, args: [path.resolve('cache'), 'index-1', [{ avid: '100' }]], result: { moved: ['100'], failed: [], cancelled: true, unprocessed: ['200'] } },
     { method: 'trash.restore', channel: channels.trashRestore, args: [path.resolve('cache'), ['entry-1']], result: { restored: ['entry-1'], failed: [], cancelled: true, unprocessed: ['entry-2'] } },

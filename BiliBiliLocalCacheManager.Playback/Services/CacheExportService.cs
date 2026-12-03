@@ -9,19 +9,38 @@ using BiliBiliLocalCacheManager.Playback.Models;
 
 namespace BiliBiliLocalCacheManager.Playback.Services;
 
-public sealed class CacheExportService(IPlaybackArtifactStore artifactStore, IExportMediaProcessor? processor = null)
-    : ICacheExportMaterializationService
+public sealed class CacheExportService : ICacheExportMaterializationService
 {
-    private readonly IExportMediaProcessor _processor = processor ?? new FfmpegCoreTranscoder();
+    private const int DefaultRequirementLimit = 10_000;
+
+    private readonly IPlaybackArtifactStore _artifactStore;
+    private readonly IExportMediaProcessor _processor;
+    private readonly int _requirementLimit;
+    private readonly object _requirementLock = new();
     private readonly byte[] _approvalKey = RandomNumberGenerator.GetBytes(32);
     private readonly ConcurrentDictionary<string, PreparedArtifact> _prepared = new();
     private readonly ConcurrentDictionary<string, ExportTranscodeRequirement> _requirements = new();
     private readonly ConditionalWeakTable<PlaybackMaterializationResult, PreparationReceipt> _receipts = new();
 
+    public CacheExportService(IPlaybackArtifactStore artifactStore, IExportMediaProcessor? processor = null)
+        : this(artifactStore, processor, DefaultRequirementLimit)
+    {
+    }
+
+    internal CacheExportService(IPlaybackArtifactStore artifactStore, IExportMediaProcessor? processor, int requirementLimit)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(requirementLimit);
+        _artifactStore = artifactStore;
+        _processor = processor ?? new FfmpegCoreTranscoder();
+        _requirementLimit = requirementLimit;
+    }
+
+    internal int PendingRequirementCount => _requirements.Count;
+
     public async Task<PlaybackMaterializationResult> MaterializeAsync(CachePlaybackPlan plan,
         IReadOnlyCollection<string> approvals, IProgress<PlaybackPreparationProgress>? progress, CancellationToken cancellationToken)
     {
-        await using var protection = new PlaybackPreparationProtection(new PlaybackArtifactStore(artifactStore.RootDirectory), cancellationToken);
+        await using var protection = new PlaybackPreparationProtection(new PlaybackArtifactStore(_artifactStore.RootDirectory), cancellationToken);
         try
         {
             var result = await MaterializeCoreAsync(plan, approvals, progress, protection).ConfigureAwait(false);
@@ -71,11 +90,7 @@ public sealed class CacheExportService(IPlaybackArtifactStore artifactStore, IEx
         ExportTranscodeRequirement? usedRequirement = null;
         void RequireAudioTranscode(string reason)
         {
-            var payload = JsonSerializer.Serialize(new { sourceIdentity, processingKind = "audio-aac", reason, profile = "aac-192k-video-copy-v1" });
-            var token = Convert.ToHexString(HMACSHA256.HashData(_approvalKey, Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
-            var requirement = new ExportTranscodeRequirement(token, "audio-aac", reason,
-                "The audio track will be re-encoded as AAC and its quality may change. The video track is copied without re-encoding.");
-            _requirements[sourceIdentity] = requirement;
+            var requirement = RecordRequirement(sourceIdentity, reason);
             Require(requirement);
             usedRequirement = requirement;
         }
@@ -85,7 +100,7 @@ public sealed class CacheExportService(IPlaybackArtifactStore artifactStore, IEx
         var exportPlan = CachePlaybackPlan.Playable(plan.Avid, plan.Title, plan.PageIndex, plan.PartName,
             plan.SegmentName, plan.SegmentDirectory, "export-v1-" + Guid.NewGuid().ToString("N"), plan.MaterialKind,
             plan.MediaFiles, duration: plan.Duration);
-        var artifact = await artifactStore.GetOrCreateAsync(exportPlan, ".mp4", async output =>
+        var artifact = await _artifactStore.GetOrCreateAsync(exportPlan, ".mp4", async output =>
         {
             await _processor.ProcessAsync(plan, output, RequireAudioTranscode, progress, cancellationToken).ConfigureAwait(false);
             if (sourceIdentity != await SourceIdentityAsync(plan, progress, "source-verify", cancellationToken).ConfigureAwait(false))
@@ -94,9 +109,25 @@ public sealed class CacheExportService(IPlaybackArtifactStore artifactStore, IEx
         protection.Register(artifact.OutputPath);
         var digest = await FileDigestAsync(artifact.OutputPath, progress, "artifact-verify", cancellationToken).ConfigureAwait(false);
         if (_prepared.Count >= 1000) _prepared.Clear();
-        if (_requirements.Count >= 10000) _requirements.Clear();
         _prepared[sourceIdentity] = new PreparedArtifact(artifact.OutputPath, digest, usedRequirement);
         return RecordReceipt(artifact.OutputPath, sourceIdentity, digest);
+    }
+
+    private ExportTranscodeRequirement RecordRequirement(string sourceIdentity, string reason)
+    {
+        // The token is derived only from what the user consents to (source, processing, reason, profile),
+        // so an approval stays valid for this Host session even after its cache entry has been evicted.
+        var payload = JsonSerializer.Serialize(new { sourceIdentity, processingKind = "audio-aac", reason, profile = "aac-192k-video-copy-v1" });
+        var token = Convert.ToHexString(HMACSHA256.HashData(_approvalKey, Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+        var requirement = new ExportTranscodeRequirement(token, "audio-aac", reason,
+            "The audio track will be re-encoded as AAC and its quality may change. The video track is copied without re-encoding.");
+        lock (_requirementLock)
+        {
+            if (!_requirements.ContainsKey(sourceIdentity) && _requirements.Count >= _requirementLimit)
+                _requirements.Clear();
+            _requirements[sourceIdentity] = requirement;
+        }
+        return requirement;
     }
 
     public async Task ValidatePreparedAsync(CachePlaybackPlan plan, PlaybackMaterializationResult materialization,

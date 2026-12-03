@@ -22,6 +22,16 @@ public interface ICacheTrashService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// 统计回收站占用，并在访问磁盘条目时调用 <paramref name="activity"/>，用于按请求汇报进度与响应取消。
+    /// 默认实现忽略该回调，转发到不带回调的重载。
+    /// </summary>
+    CacheTrashStatistics GetStatistics(
+        string rootDirectory,
+        CancellationToken cancellationToken,
+        Action? activity)
+        => GetStatistics(rootDirectory, cancellationToken);
+
+    /// <summary>
     /// 逐条列出回收站内由本应用管理的条目，用于展示与选择性还原。
     /// </summary>
     IReadOnlyList<CacheTrashEntry> ListEntries(

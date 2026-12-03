@@ -6,6 +6,12 @@ export function boundedString(value: unknown, name: string, maximum: number, inv
   return value as string;
 }
 
+export function pathValue(value: unknown, name: string, invalid = reject): string {
+  const result = boundedString(value, name, 32_768, invalid);
+  if (!result.trim() || result.includes('\0')) invalid(`${name} 不是有效路径`);
+  return result;
+}
+
 export function booleanValue(value: unknown, name: string, invalid = reject): boolean {
   if (typeof value !== 'boolean') invalid(`${name} 必须是布尔值`);
   return value as boolean;

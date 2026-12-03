@@ -2,6 +2,7 @@ import path from 'node:path';
 
 export const rendererScheme = 'blcm';
 export const rendererHost = 'app';
+export const developmentRendererUrl = 'http://127.0.0.1:5173/';
 export const packagedRendererUrl = `${rendererScheme}://${rendererHost}/index.html`;
 
 export function resolveRendererFilePath(rendererRootPath: string, requestUrl: string): string | null {

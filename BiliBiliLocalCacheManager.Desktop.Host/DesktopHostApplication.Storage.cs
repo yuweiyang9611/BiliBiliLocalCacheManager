@@ -45,7 +45,7 @@ internal sealed partial class DesktopHostApplication
             {
                 try
                 {
-                    originalCache = new FileSystemCacheStorageStatisticsService().GetStatistics(root, cancellationToken, activity);
+                    originalCache = _storageStatisticsService.GetStatistics(root, cancellationToken, activity);
                     if (originalCache.FailedEntryCount > 0)
                     {
                         errors.Add($"{originalCache.FailedEntryCount} cache entries could not be measured.");
@@ -62,7 +62,7 @@ internal sealed partial class DesktopHostApplication
 
                 try
                 {
-                    trash = new FileSystemCacheTrashService().GetStatistics(root, cancellationToken, activity);
+                    trash = _trashService.GetStatistics(root, cancellationToken, activity);
                     if (trash.FailedEntryCount > 0)
                     {
                         errors.Add($"{trash.FailedEntryCount} trash entries could not be measured.");

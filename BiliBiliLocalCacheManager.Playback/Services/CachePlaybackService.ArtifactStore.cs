@@ -7,16 +7,19 @@ public sealed partial class CachePlaybackService
 {
     public CachePlaybackService(IPlaybackArtifactStore artifactStore)
         : this(
-            [
-                new HybridCLegacyCachePlaybackLayoutHandler(),
-                new NewDashCachePlaybackLayoutHandler(),
-                new MidDashCachePlaybackLayoutHandler(),
-                new LegacyLuaCachePlaybackLayoutHandler()
-            ],
+            CreateDefaultLayoutHandlers(),
             CreateDefaultMaterializer(artifactStore),
             new SystemPlaybackLauncher())
     {
     }
+
+    private static ICachePlaybackLayoutHandler[] CreateDefaultLayoutHandlers() =>
+    [
+        new HybridCLegacyCachePlaybackLayoutHandler(),
+        new NewDashCachePlaybackLayoutHandler(),
+        new MidDashCachePlaybackLayoutHandler(),
+        new LegacyLuaCachePlaybackLayoutHandler()
+    ];
 
     private static IPlaybackMaterializer CreateDefaultMaterializer(
         IPlaybackArtifactStore artifactStore)

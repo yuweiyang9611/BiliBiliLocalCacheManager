@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type {
   AppSettings,
   ArtifactCleanupResult,
@@ -27,7 +28,7 @@ import {
   MAXIMUM_SEARCH_KEYWORD_LENGTH,
 } from '../shared/contracts';
 import { isRecord } from './protocol';
-import { boundedString, booleanValue, boundedInteger } from './ipc-validation';
+import { boundedString, booleanValue, boundedInteger, pathValue } from './ipc-validation';
 
 const maximumWireTextLength = 4096;
 
@@ -49,7 +50,7 @@ export function validateInitialState(value: unknown): InitialState {
   assertProtocolVersion(source, 'initialState');
   return {
     protocolVersion: DESKTOP_HOST_PROTOCOL_VERSION,
-    settings: appSettings(source.settings),
+    settings: validateAppSettings(source.settings, 'initialState.settings'),
     settingsState: settingsState(source.settingsState),
     items: array(source.items, 'initialState.items', MAXIMUM_CACHE_PAGE_SIZE).map((item, index) =>
       cacheEntry(item, `initialState.items[${index}]`)),
@@ -84,6 +85,30 @@ export function validateScanResult(value: unknown): ScanResult {
     ...(source.hasWarnings === undefined ? {} : { hasWarnings: boolean(source.hasWarnings, 'scan.hasWarnings') }),
     ...(source.completedAtUtc === undefined ? {} : { completedAtUtc: string(source.completedAtUtc, 'scan.completedAtUtc') }),
   };
+}
+
+export function validateScanIssueLocation(value: unknown) {
+  const source = record(value, 'scan.issueLocation');
+  return { path: absolutePath(source.path, 'scan.issueLocation.path') };
+}
+
+export function validateDiagnosticsExport(value: unknown) {
+  const source = record(value, 'diagnostics.export');
+  return { outputPath: absolutePath(source.outputPath, 'diagnostics.export.outputPath') };
+}
+
+function absolutePath(value: unknown, name: string): string {
+  const result = pathValue(value, name, invalid);
+  if (!isFullyQualifiedPath(result)) invalid(`${name} 必须是完整绝对路径`);
+  return result;
+}
+
+function isFullyQualifiedPath(candidate: string): boolean {
+  if (!path.isAbsolute(candidate)) return false;
+  if (process.platform === 'win32') {
+    return /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(candidate);
+  }
+  return candidate.startsWith('/');
 }
 
 function mediaFailures(value: unknown): MediaFailure[] {
@@ -268,29 +293,29 @@ function cacheSegment(value: unknown, label: string): CacheSegment {
   };
 }
 
-function appSettings(value: unknown): AppSettings {
-  const source = record(value, 'initialState.settings');
-  const matchMode = string(source.matchMode, 'initialState.settings.matchMode');
-  if (matchMode !== 'contains' && matchMode !== 'prefix' && matchMode !== 'exact') invalid('settings.matchMode 无效');
-  const playerPreference = string(source.playerPreference, 'initialState.settings.playerPreference');
-  if (playerPreference !== 'system' && playerPreference !== 'mpv' && playerPreference !== 'vlc') invalid('settings.playerPreference 无效');
+export function validateAppSettings(value: unknown, label = 'settings.update'): AppSettings {
+  const source = record(value, label);
+  const matchMode = string(source.matchMode, `${label}.matchMode`);
+  if (matchMode !== 'contains' && matchMode !== 'prefix' && matchMode !== 'exact') invalid(`${label}.matchMode 无效`);
+  const playerPreference = string(source.playerPreference, `${label}.playerPreference`);
+  if (playerPreference !== 'system' && playerPreference !== 'mpv' && playerPreference !== 'vlc') invalid(`${label}.playerPreference 无效`);
   return {
-    rootPath: string(source.rootPath, 'initialState.settings.rootPath', 32_768),
-    rememberRootPath: boolean(source.rememberRootPath, 'initialState.settings.rememberRootPath'),
-    scanOnStartup: boolean(source.scanOnStartup, 'initialState.settings.scanOnStartup'),
-    includeIncomplete: boolean(source.includeIncomplete, 'initialState.settings.includeIncomplete'),
-    keyword: string(source.keyword, 'initialState.settings.keyword', MAXIMUM_SEARCH_KEYWORD_LENGTH),
-    splitKeywords: boolean(source.splitKeywords, 'initialState.settings.splitKeywords'),
-    anyKeywords: boolean(source.anyKeywords, 'initialState.settings.anyKeywords'),
-    includePartName: boolean(source.includePartName, 'initialState.settings.includePartName'),
-    includeOwnerName: boolean(source.includeOwnerName, 'initialState.settings.includeOwnerName'),
-    includeBvid: boolean(source.includeBvid, 'initialState.settings.includeBvid'),
-    includeAvid: boolean(source.includeAvid, 'initialState.settings.includeAvid'),
-    caseSensitive: boolean(source.caseSensitive, 'initialState.settings.caseSensitive'),
+    rootPath: string(source.rootPath, `${label}.rootPath`, 32_768),
+    rememberRootPath: boolean(source.rememberRootPath, `${label}.rememberRootPath`),
+    scanOnStartup: boolean(source.scanOnStartup, `${label}.scanOnStartup`),
+    includeIncomplete: boolean(source.includeIncomplete, `${label}.includeIncomplete`),
+    keyword: string(source.keyword, `${label}.keyword`, MAXIMUM_SEARCH_KEYWORD_LENGTH),
+    splitKeywords: boolean(source.splitKeywords, `${label}.splitKeywords`),
+    anyKeywords: boolean(source.anyKeywords, `${label}.anyKeywords`),
+    includePartName: boolean(source.includePartName, `${label}.includePartName`),
+    includeOwnerName: boolean(source.includeOwnerName, `${label}.includeOwnerName`),
+    includeBvid: boolean(source.includeBvid, `${label}.includeBvid`),
+    includeAvid: boolean(source.includeAvid, `${label}.includeAvid`),
+    caseSensitive: boolean(source.caseSensitive, `${label}.caseSensitive`),
     matchMode,
     playerPreference,
-    transcodeCacheRetentionDays: integer(source.transcodeCacheRetentionDays, 'initialState.settings.transcodeCacheRetentionDays', 1, 1_825),
-    transcodeCacheMaxSizeGigabytes: integer(source.transcodeCacheMaxSizeGigabytes, 'initialState.settings.transcodeCacheMaxSizeGigabytes', 1, 128),
+    transcodeCacheRetentionDays: integer(source.transcodeCacheRetentionDays, `${label}.transcodeCacheRetentionDays`, 1, 1_825),
+    transcodeCacheMaxSizeGigabytes: integer(source.transcodeCacheMaxSizeGigabytes, `${label}.transcodeCacheMaxSizeGigabytes`, 1, 128),
   };
 }
 
