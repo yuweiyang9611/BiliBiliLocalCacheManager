@@ -10,6 +10,7 @@ import { registerIpc } from './ipc';
 import { TaskHistoryStore } from './task-history';
 import { channels } from '../shared/channels';
 import {
+  developmentRendererUrl,
   packagedRendererUrl,
   rendererScheme,
   resolveRendererFilePath,
@@ -24,7 +25,6 @@ protocol.registerSchemesAsPrivileged([{
   },
 }]);
 
-const developmentUrl = 'http://127.0.0.1:5173/';
 const smokeTest = process.argv.includes('--smoke-test');
 const smokeReadyToken = 'READY renderer-bootstrap-v1';
 const smokeFixtureTitle = 'Electron smoke fixture';
@@ -150,11 +150,11 @@ function createWindow(): BrowserWindow {
   const configuredDevelopmentUrl = process.env.VITE_DEV_SERVER_URL
     ? new URL(process.env.VITE_DEV_SERVER_URL).href
     : null;
-  if (configuredDevelopmentUrl && configuredDevelopmentUrl !== developmentUrl) {
-    throw new Error('VITE_DEV_SERVER_URL 只能使用 http://127.0.0.1:5173/。');
+  if (configuredDevelopmentUrl && configuredDevelopmentUrl !== developmentRendererUrl) {
+    throw new Error(`VITE_DEV_SERVER_URL 只能使用 ${developmentRendererUrl}。`);
   }
   const allowedRendererUrl = configuredDevelopmentUrl && !app.isPackaged
-    ? developmentUrl
+    ? developmentRendererUrl
     : packagedRendererUrl;
   const window = new BrowserWindow({
     width: 1440,
@@ -185,7 +185,7 @@ function createWindow(): BrowserWindow {
   window.on('closed', () => { if (mainWindow === window) mainWindow = null; });
 
   if (smokeTest) attachSmokeTest(window);
-  if (configuredDevelopmentUrl && !app.isPackaged) void window.loadURL(developmentUrl);
+  if (configuredDevelopmentUrl && !app.isPackaged) void window.loadURL(developmentRendererUrl);
   else void window.loadURL(packagedRendererUrl);
   return window;
 }
@@ -295,7 +295,7 @@ if (supported && singleInstance) {
     const updates = new UpdateManager(state => {
       const contents = mainWindow?.webContents;
       if (contents && !contents.isDestroyed() &&
-          [packagedRendererUrl, developmentUrl].includes(contents.getURL())) contents.send(channels.updateChanged, state);
+          [packagedRendererUrl, developmentRendererUrl].includes(contents.getURL())) contents.send(channels.updateChanged, state);
     }, smokeTest || Boolean(process.env.BLCM_ISOLATED_TEST), (url, options) => net.fetch(url, options), () => prepareForInstall(bridge, taskHistory));
     unregisterIpc = registerIpc(bridge, () => mainWindow, taskHistory, updates, () => shutdown.isShuttingDown);
     mainWindow = createWindow();

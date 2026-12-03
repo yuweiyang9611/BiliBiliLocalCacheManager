@@ -20,6 +20,9 @@ import { channels } from '../shared/channels';
 import { DesktopHostBridge, type HostCall } from './host-bridge';
 import { isRecord } from './protocol';
 import {
+  validateAppSettings,
+  validateDiagnosticsExport,
+  validateScanIssueLocation,
   validateCacheDetails,
   validateCachePage,
   validateHostHealth,
@@ -36,10 +39,10 @@ import {
   validateTrashList,
   validateTrashSnapshotPurgeResult,
 } from './host-contract-validation';
-import { packagedRendererUrl } from './renderer-protocol';
+import { developmentRendererUrl, packagedRendererUrl } from './renderer-protocol';
 import { ipcFailure } from '../shared/ipc-result';
 import type { TaskHistoryStore } from './task-history';
-import { boundedString as assertString, booleanValue as assertBoolean, boundedInteger as assertInteger } from './ipc-validation';
+import { boundedString as assertString, pathValue as assertPath, booleanValue as assertBoolean, boundedInteger as assertInteger } from './ipc-validation';
 
 const allowedSettingKeys = new Set<keyof AppSettings>([
   'rootPath', 'rememberRootPath', 'scanOnStartup', 'includeIncomplete', 'keyword', 'splitKeywords', 'anyKeywords',
@@ -107,7 +110,8 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
       } catch (error) { finish(); return ipcFailure(error); }
     });
   };
-  const host = <T>(method: string, params: JsonObject = {}, timeoutMs?: number) => bridge.call<T>(method, params, timeoutMs);
+  const host = (method: string, params: JsonObject = {}, timeoutMs?: number): HostCall<unknown> =>
+    bridge.call<unknown>(method, params, timeoutMs);
   const track = async <T>(event: IpcMainInvokeEvent, call: HostCall<T>, kind?: 'cache-details' | 'search'): Promise<T> => {
     const sender = event.sender;
     const senderId = sender.id;
@@ -188,15 +192,15 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   });
   handle(channels.health, async (event) => {
     assertTrusted(event);
-    return validateHostHealth(await track(event, host<unknown>('health', {}, 15_000)));
+    return validateHostHealth(await track(event, host('health', {}, 15_000)));
   });
   handle(channels.initialState, async (event) => {
     assertTrusted(event);
-    return validateInitialState(await track(event, host<unknown>('initialState')));
+    return validateInitialState(await track(event, host('initialState')));
   });
-  handle(channels.settingsUpdate, (event, patch) => {
+  handle(channels.settingsUpdate, async (event, patch) => {
     assertTrusted(event);
-    return track(event, host<AppSettings>('settings.update', validateSettingsPatch(patch) as unknown as JsonObject));
+    return validateAppSettings(await track(event, host('settings.update', validateSettingsPatch(patch))));
   });
   handle(channels.chooseRoot, async (event, defaultPath) => {
     assertTrusted(event);
@@ -222,7 +226,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
       offset: options.offset === undefined ? 0 : assertInteger(options.offset, 'offset', 0, 2_147_483_647),
       pageSize: options.pageSize === undefined ? DEFAULT_CACHE_PAGE_SIZE : assertInteger(options.pageSize, 'pageSize', 1, MAXIMUM_CACHE_PAGE_SIZE),
     };
-    const result = validateScanResult(await track(event, host<unknown>('scan', request)));
+    const result = validateScanResult(await track(event, host('scan', request)));
     assertPageMatchesRequest(result, request, 'scan');
     return result;
   });
@@ -235,11 +239,10 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   });
   handle(channels.scanIssueLocation, async (event, indexToken, issueId) => {
     assertTrusted(event);
-    const result = await track(event, host<{ path: string }>('scan.issueLocation', {
+    const result = validateScanIssueLocation(await track(event, host('scan.issueLocation', {
       indexToken: assertString(indexToken, 'indexToken', 128), issueId: assertInteger(issueId, 'issueId', 0, 99),
-    }));
-    const location = assertPath(result.path, 'issue location');
-    const error = await shell.openPath(location);
+    })));
+    const error = await shell.openPath(result.path);
     if (error) throw new Error(error);
     return true;
   });
@@ -248,7 +251,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
     const validatedRequest = validateSearchRequest(request);
     const state = activeRequests.get(event.sender.id);
     for (const id of state?.searchCallIds ?? []) state?.calls.get(id)?.cancel();
-    const result = validateCachePage(await track(event, host<unknown>('search', validatedRequest as unknown as JsonObject), 'search'));
+    const result = validateCachePage(await track(event, host('search', validatedRequest as unknown as JsonObject), 'search'));
     assertPageMatchesRequest(result, validatedRequest, 'search', true);
     return result;
   });
@@ -285,7 +288,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
     for (const id of state?.detailCallIds ?? []) state?.calls.get(id)?.cancel();
     const result = validateCacheDetails(await track(
       event,
-      host<unknown>('cache.details', validatedRequest as unknown as JsonObject),
+      host('cache.details', validatedRequest as unknown as JsonObject),
       'cache-details',
     ));
     assertPageMatchesRequest(result, validatedRequest, 'cache.details', true);
@@ -304,14 +307,14 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   });
   handle(channels.storageGet, async (event, rootPath) => {
     assertTrusted(event);
-    return validateStorageSnapshot(await track(event, host<unknown>(
+    return validateStorageSnapshot(await track(event, host(
       'storage.get',
       rootPath === undefined ? {} : { rootPath: rootPath === '' ? '' : assertPath(rootPath, 'rootPath') },
     )));
   });
   handle(channels.artifactsCleanup, async (event) => {
     assertTrusted(event);
-    return validateArtifactCleanupResult(await track(event, host<unknown>('artifacts.cleanup')));
+    return validateArtifactCleanupResult(await track(event, host('artifacts.cleanup')));
   });
   handle(channels.artifactsClear, async (event) => {
     assertTrusted(event);
@@ -330,11 +333,11 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
       ? await dialog.showMessageBox(parent, options)
       : await dialog.showMessageBox(options);
     if (confirmation.response !== 0) return null;
-    return validateArtifactCleanupResult(await track(event, host<unknown>('artifacts.clear', { confirmed: true })));
+    return validateArtifactCleanupResult(await track(event, host('artifacts.clear', { confirmed: true })));
   });
   handle(channels.artifactsOpen, async (event) => {
     assertTrusted(event);
-    const storage = validateStorageSnapshot(await track(event, host<unknown>('storage.get', { rootPath: '' })));
+    const storage = validateStorageSnapshot(await track(event, host('storage.get', { rootPath: '' })));
     const managedPath = storage.transcodeCache.path;
     if (!managedPath || !path.isAbsolute(managedPath)) {
       throw new Error('Desktop Host 未返回有效的受管转码缓存目录。');
@@ -347,7 +350,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   });
   handle(channels.trashMove, async (event, rootPath, indexToken, targets) => {
     assertTrusted(event);
-    return validateTrashMoveResult(await track(event, host<unknown>('trash.move', {
+    return validateTrashMoveResult(await track(event, host('trash.move', {
       rootPath: assertPath(rootPath, 'rootPath'),
       indexToken: assertNonEmptyString(indexToken, 'indexToken', 128),
       targets: validateTargets(targets).map(target => ({ avid: target.avid,
@@ -356,11 +359,11 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   });
   handle(channels.trashList, async (event, rootPath) => {
     assertTrusted(event);
-    return validateTrashList(await track(event, host<unknown>('trash.list', { rootPath: assertPath(rootPath, 'rootPath') })));
+    return validateTrashList(await track(event, host('trash.list', { rootPath: assertPath(rootPath, 'rootPath') })));
   });
   handle(channels.trashRestore, async (event, rootPath, entryIds) => {
     assertTrusted(event);
-    return validateTrashRestoreResult(await track(event, host<unknown>('trash.restore', {
+    return validateTrashRestoreResult(await track(event, host('trash.restore', {
       rootPath: assertPath(rootPath, 'rootPath'),
       entryIds: validateNonEmptyStringArray(entryIds, 'entryIds', 20_000),
     })));
@@ -385,7 +388,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
       ? await dialog.showMessageBox(parent, options)
       : await dialog.showMessageBox(options);
     if (confirmation.response !== 0) return { purged: [], failed: [], cancelled: true, unprocessed: validatedIds };
-    return validateTrashPurgeResult(await track(event, host<unknown>('trash.purge', {
+    return validateTrashPurgeResult(await track(event, host('trash.purge', {
       rootPath: validatedRoot,
       entryIds: validatedIds,
       confirmed: true,
@@ -399,7 +402,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
       offset: options.offset === undefined ? 0 : assertInteger(options.offset, 'offset', 0, 2_147_483_647),
       pageSize: options.pageSize === undefined ? 100 : assertInteger(options.pageSize, 'pageSize', 1, 200),
       ...(options.snapshotToken === undefined ? {} : { snapshotToken: assertNonEmptyString(options.snapshotToken, 'snapshotToken', 128) }) };
-    const result = validateTrashPage(await track(event, host<unknown>('trash.page', request)));
+    const result = validateTrashPage(await track(event, host('trash.page', request)));
     if (result.offset !== request.offset || result.pageSize !== request.pageSize ||
       (request.snapshotToken !== undefined && result.snapshotToken !== request.snapshotToken)) throw new TypeError('Trash page does not match request.');
     return result;
@@ -408,7 +411,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
     assertTrusted(event);
     assertPurgeConfirmation(confirmationText);
     const request = { rootPath: assertPath(rootPath, 'rootPath'), snapshotToken: assertNonEmptyString(token, 'snapshotToken', 128) };
-    const snapshot = validateTrashPage(await track(event, host<unknown>('trash.page', { ...request, offset: 0, pageSize: 1 })));
+    const snapshot = validateTrashPage(await track(event, host('trash.page', { ...request, offset: 0, pageSize: 1 })));
     if (snapshot.snapshotToken !== request.snapshotToken || snapshot.offset !== 0 || snapshot.pageSize !== 1) throw new TypeError('Trash snapshot mismatch.');
     if (snapshot.canPurgeSnapshot === false) throw new Error('回收站条目过多，无法一次永久清空。请先分页恢复所需内容。');
     const parent = BrowserWindow.fromWebContents(event.sender) ?? getWindow() ?? undefined;
@@ -417,11 +420,11 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
       buttons: ['永久删除', '取消'], defaultId: 1, cancelId: 1, noLink: true };
     const confirmation = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
     if (confirmation.response !== 0) return null;
-    return validateTrashSnapshotPurgeResult(await track(event, host<unknown>('trash.purgeSnapshot', { ...request, confirmed: true, confirmationText })));
+    return validateTrashSnapshotPurgeResult(await track(event, host('trash.purgeSnapshot', { ...request, confirmed: true, confirmationText })));
   });
   handle(channels.play, async (event, rootPath, targets, playerPreference, includeIncomplete, indexToken) => {
     assertTrusted(event);
-    const call = host<unknown>('play', {
+    const call = host('play', {
       indexToken: assertNonEmptyString(indexToken, 'indexToken', 128),
       rootPath: assertPath(rootPath, 'rootPath'),
       targets: validateTargets(targets).map(target => ({ avid: target.avid, ...(target.pageIndexes ? { pageIndexes: target.pageIndexes } : {}) })),
@@ -468,7 +471,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
         }
         session.outputPath = outputPath;
       }
-      const call = host<unknown>('export', {
+      const call = host('export', {
         rootPath: session.rootPath,
         indexToken: session.indexToken,
         targets: session.targets.map(target => ({ avid: target.avid, ...(target.pageIndexes ? { pageIndexes: target.pageIndexes } : {}) })),
@@ -493,11 +496,11 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
     assertTrusted(event);
     const outputPath = await chooseExportDestination(event, getWindow, suggestedName, 'diagnostics');
     if (!outputPath) return null;
-    const call = host<{ outputPath: string }>('diagnostics.export', {
+    const call = host('diagnostics.export', {
       outputPath,
       ...(rootPath === undefined || rootPath === '' ? {} : { rootPath: assertPath(rootPath, 'rootPath') }),
     });
-    return track(event, call);
+    return validateDiagnosticsExport(await track(event, call));
   });
   handle(channels.desktopInfo, (event): DesktopInfo => {
     assertTrusted(event);
@@ -594,7 +597,7 @@ function assertTrusted(event: IpcMainInvokeEvent): void {
   const frame = event.senderFrame;
   if (!frame || frame !== frame.top) throw new Error('拒绝来自子框架的 IPC 调用。');
   const url = frame.url;
-  const trusted = url === 'http://127.0.0.1:5173/' || url === packagedRendererUrl;
+  const trusted = url === developmentRendererUrl || url === packagedRendererUrl;
   if (!trusted) throw new Error('拒绝来自非可信页面的 IPC 调用。');
 }
 
@@ -702,12 +705,6 @@ function assertPurgeConfirmation(value: unknown): asserts value is '永久删除
 
 function optionalPath(value: unknown): string | undefined {
   return value === undefined || value === '' ? undefined : assertPath(value, 'defaultPath');
-}
-
-function assertPath(value: unknown, name: string): string {
-  const result = assertString(value, name, 32_768);
-  if (!result.trim() || result.includes('\0')) throw new TypeError(`${name} 不是有效路径。`);
-  return result;
 }
 
 function assertNonEmptyString(value: unknown, name: string, max: number): string {
