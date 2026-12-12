@@ -14,12 +14,9 @@ internal sealed partial class DesktopHostApplication
         CancellationToken cancellationToken)
     {
         var scanStarted = Stopwatch.GetTimestamp();
-        var generation = ReadIndexGeneration();
-        await _indexBuildGate.WaitAsync(cancellationToken);
-        try
+        using (var build = await _indexSession.BeginBuildAsync(cancellationToken))
         {
             var gateWaitMilliseconds = Stopwatch.GetElapsedTime(scanStarted).TotalMilliseconds;
-            EnsureIndexGeneration(generation);
             var pagination = ParsePagination(parameters);
             var settings = _settingsStore.GetState().Settings;
             var root = ResolveRequiredRoot(parameters, settings);
@@ -34,7 +31,8 @@ internal sealed partial class DesktopHostApplication
                     "maxReportedIssues must be between 0 and 10000.");
             }
 
-            var refresh = parameters.OptionalBoolean("incremental") == true ? GetMutationRefresh(root, includeIncomplete) : null;
+            var refresh = parameters.OptionalBoolean("incremental") == true
+                ? _indexSession.GetMutationRefresh(root, includeIncomplete) : null;
             var options = new CacheIndexBuildOptions
             {
                 IncludeIncompleteEntries = includeIncomplete,
@@ -70,7 +68,7 @@ internal sealed partial class DesktopHostApplication
             var buildMilliseconds = Stopwatch.GetElapsedTime(buildStarted).TotalMilliseconds;
             var readEntries = report.IncludedEntries;
             var scannedParts = report.PartIdentities;
-            if (refresh is not null) report = MergeMutationRefresh(refresh, report);
+            if (refresh is not null) report = refresh.Merge(report);
 
             var completedAt = DateTimeOffset.UtcNow;
             var snapshotStarted = Stopwatch.GetTimestamp();
@@ -87,7 +85,7 @@ internal sealed partial class DesktopHostApplication
                 cancellationToken);
             var pageMilliseconds = Stopwatch.GetElapsedTime(pageStarted).TotalMilliseconds;
             var publishStarted = Stopwatch.GetTimestamp();
-            PublishIndexSnapshot(snapshot, includeIncomplete, completedAt, generation, cancellationToken, report, persistSettings);
+            build.Publish(snapshot, includeIncomplete, completedAt, report, persistSettings);
             snapshotMilliseconds += Stopwatch.GetElapsedTime(publishStarted).TotalMilliseconds;
             _eventRecorder.Record("ScanTiming", "Information", FormattableString.Invariant(
                 $"request={requestId}; waitMs={gateWaitMilliseconds:F2}; buildMs={buildMilliseconds:F2}; snapshotMs={snapshotMilliseconds:F2}; pageMs={pageMilliseconds:F2}; totalMs={Stopwatch.GetElapsedTime(scanStarted).TotalMilliseconds:F2}; videos={page.TotalItems}; segments={report.IncludedEntries}; incremental={refresh is not null}; readEntries={readEntries}"));
@@ -123,7 +121,6 @@ internal sealed partial class DesktopHostApplication
                 completedAtUtc = completedAt
             };
         }
-        finally { _indexBuildGate.Release(); }
     }
 
     private async Task<object> SearchAsync(
@@ -132,7 +129,7 @@ internal sealed partial class DesktopHostApplication
     {
         var indexToken = RequireIndexToken(parameters);
         var pagination = ParsePagination(parameters);
-        var snapshot = ResolveCurrentIndex(indexToken);
+        var snapshot = _indexSession.Resolve(indexToken);
         var keyword = parameters.OptionalString("keyword") ?? string.Empty;
         var settings = _settingsStore.GetState().Settings;
 
@@ -150,7 +147,7 @@ internal sealed partial class DesktopHostApplication
         var page = await Task.Run(() => CreateCachePage(
             snapshot, snapshot.Search(options, cancellationToken), pagination.Offset, pagination.PageSize,
             cancellationToken), cancellationToken);
-        EnsureIndexStillCurrent(snapshot);
+        _indexSession.EnsureCurrent(snapshot);
         return page;
     }
 
@@ -161,7 +158,7 @@ internal sealed partial class DesktopHostApplication
         var indexToken = RequireIndexToken(parameters);
         var pagination = ParsePagination(parameters);
         var avid = ParseAvid(parameters.RequireString("avid"));
-        var snapshot = ResolveCurrentIndex(indexToken);
+        var snapshot = _indexSession.Resolve(indexToken);
         if (!snapshot.Index.ByAvid.TryGetValue(avid, out var cache))
         {
             throw new RpcException(
@@ -171,7 +168,7 @@ internal sealed partial class DesktopHostApplication
 
         var details = await Task.Run(() => snapshot.GetDetailsPage(cache, pagination.Offset,
             pagination.PageSize, MapSegment, cancellationToken), cancellationToken);
-        EnsureIndexStillCurrent(snapshot);
+        _indexSession.EnsureCurrent(snapshot);
         return details;
     }
 }

@@ -16,21 +16,9 @@ internal sealed partial class DesktopHostApplication
         bool includeIncomplete,
         CancellationToken cancellationToken)
     {
-        var generation = ReadIndexGeneration();
-        await _indexBuildGate.WaitAsync(cancellationToken);
-        try
+        using (var build = await _indexSession.BeginBuildAsync(cancellationToken))
         {
-            EnsureIndexGeneration(generation);
-            lock (_stateSync)
-            {
-                if (_currentIndex is not null &&
-                    _currentIndexToken is not null &&
-                    PathsEqual(_currentRoot, root) &&
-                    _currentIncludeIncomplete == includeIncomplete)
-                {
-                    return _currentIndex;
-                }
-            }
+            if (_indexSession.TryReuse(root, includeIncomplete) is { } current) return current;
 
             var progress = new InlineProgress<CacheScanProgress>(value =>
                 ReportProgress(new HostProgressEvent(
@@ -63,10 +51,9 @@ internal sealed partial class DesktopHostApplication
             var completedAt = DateTimeOffset.UtcNow;
             var snapshot = CreateIndexSnapshot(report, root, cancellationToken,
                 count => ReportPartCaptureProgress(requestId, operation, count));
-            PublishIndexSnapshot(snapshot, includeIncomplete, completedAt, generation, cancellationToken);
+            build.Publish(snapshot, includeIncomplete, completedAt);
             return snapshot.Index;
         }
-        finally { _indexBuildGate.Release(); }
     }
 
     private CachePageDto CreateCachePage(
@@ -175,21 +162,6 @@ internal sealed partial class DesktopHostApplication
         return indexToken;
     }
 
-    private CurrentIndexSnapshot ResolveCurrentIndex(string indexToken)
-    {
-        lock (_stateSync)
-        {
-            if (_currentIndex is null ||
-                _currentIndexToken is null ||
-                !string.Equals(_currentIndexToken, indexToken, StringComparison.Ordinal))
-            {
-                throw StaleIndexException();
-            }
-
-            return _indexSnapshot!;
-        }
-    }
-
     private CurrentIndexSnapshot CreateIndexSnapshot(
         CacheIndexBuildResult report,
         string root,
@@ -208,44 +180,6 @@ internal sealed partial class DesktopHostApplication
         snapshot.CaptureTrashPartTargets(_trashService, cancellationToken, partCaptureProgress, previous, changedAvids,
             scannedParts);
         return snapshot;
-    }
-
-    private void PublishIndexSnapshot(CurrentIndexSnapshot snapshot, bool includeIncomplete,
-        DateTimeOffset completedAtUtc, long generation, CancellationToken cancellationToken,
-        CacheIndexBuildResult? scanReport = null, bool persistScanSettings = false)
-    {
-        lock (_stateSync)
-        {
-            if (generation != _indexGeneration) throw StaleIndexException();
-            // Once published, the scan must return this token even if cancellation arrives.
-            cancellationToken.ThrowIfCancellationRequested();
-            _indexSnapshot?.Invalidate();
-            _mutationRefresh = null;
-            // Retain only complete baseline counts. The snapshot now owns the published identities.
-            _completeScanCounts = scanReport is { IssuesCollected: true, HasWarnings: false } &&
-                snapshot.PartIdentityIssueCount == 0 && scanReport.ScannedAvidDirectories == snapshot.Index.VideoCaches.Count &&
-                scanReport.ScannedSegmentDirectories == scanReport.IncludedEntries
-                    ? (scanReport.ScannedAvidDirectories, scanReport.ScannedSegmentDirectories) : null;
-            _indexSnapshot = snapshot;
-            _currentIndex = snapshot.Index;
-            _currentIndexToken = snapshot.IndexToken;
-            _currentRoot = snapshot.Root;
-            _currentIncludeIncomplete = includeIncomplete;
-            _lastScanCompletedAtUtc = completedAtUtc;
-            if (persistScanSettings) TryPersistScanSettings(snapshot.Root, includeIncomplete);
-        }
-    }
-
-    private void EnsureIndexStillCurrent(CurrentIndexSnapshot snapshot)
-    {
-        lock (_stateSync)
-        {
-            if (!ReferenceEquals(_currentIndex, snapshot.Index) ||
-                !string.Equals(_currentIndexToken, snapshot.IndexToken, StringComparison.Ordinal))
-            {
-                throw StaleIndexException();
-            }
-        }
     }
 
     private static RpcException StaleIndexException() => new(

@@ -66,19 +66,12 @@ internal sealed partial class DesktopHostApplication : IJsonLineRpcHandler
     private readonly DiagnosticEventRecorder _eventRecorder = new();
     private readonly DiagnosticExporter _diagnosticExporter;
     private readonly SemaphoreSlim _mutationGate = new(1, 1);
-    private readonly SemaphoreSlim _indexBuildGate = new(1, 1);
-    private long _indexGeneration;
+    private readonly IndexSession _indexSession;
     private readonly SemaphoreSlim _artifactMaintenanceGate = new(1, 1);
-    private readonly object _stateSync = new();
     private readonly object _artifactProtectionSync = new();
     private readonly LinkedList<SessionProtectedArtifact> _sessionProtectedArtifacts = new();
     private int _initialBackgroundWorkStarted;
     private int _backgroundArtifactCleanupQueued;
-    private CacheIndex? _currentIndex;
-    private string? _currentIndexToken;
-    private string? _currentRoot;
-    private bool _currentIncludeIncomplete;
-    private DateTimeOffset? _lastScanCompletedAtUtc;
 
     public DesktopHostApplication(
         PlaybackContracts.IPlaybackLauncher? playbackLauncher = null,
@@ -99,6 +92,7 @@ internal sealed partial class DesktopHostApplication : IJsonLineRpcHandler
             "BILIBILI_LOCAL_CACHE_MANAGER_TRANSCODE_CACHE_ROOT");
         _settingsStore = new SettingsStore(
             string.IsNullOrWhiteSpace(settingsPath) ? null : settingsPath);
+        _indexSession = new IndexSession(_settingsStore, TryPersistScanSettings);
         _artifactStore = string.IsNullOrWhiteSpace(transcodeCacheRoot)
             ? PlaybackArtifactStore.Shared
             : new PlaybackArtifactStore(transcodeCacheRoot);
@@ -120,9 +114,7 @@ internal sealed partial class DesktopHostApplication : IJsonLineRpcHandler
     {
         var requestRoot = parameters.TryGetPropertyIgnoreCase("rootPath", out var root) && root.ValueKind == JsonValueKind.String
             ? root.GetString() : null;
-        string? indexedRoot;
-        lock (_stateSync) { indexedRoot = _currentRoot; }
-        using var diagnosticScope = _eventRecorder.WithCacheRoots(requestRoot, indexedRoot, _settingsStore.GetState().Settings.RootPath);
+        using var diagnosticScope = _eventRecorder.WithCacheRoots(requestRoot, _indexSession.Root, _settingsStore.GetState().Settings.RootPath);
         _eventRecorder.Record("Rpc", "Information", $"Started {method} ({requestId}).");
         try
         {
@@ -131,7 +123,7 @@ internal sealed partial class DesktopHostApplication : IJsonLineRpcHandler
                 "health" => GetHealth(),
                 "initialState" => await GetInitialStateAsync(parameters, cancellationToken),
                 "settings.get" => GetSettings(),
-                "settings.update" => UpdateSettings(parameters),
+                "settings.update" => ToWireSettings(_indexSession.UpdateSettings(parameters)),
                 "scan" => await ScanAsync(requestId, parameters, cancellationToken),
                 "scan.issueLocation" => GetScanIssueLocation(parameters),
                 "search" => await SearchAsync(parameters, cancellationToken),
@@ -238,29 +230,6 @@ internal sealed partial class DesktopHostApplication : IJsonLineRpcHandler
         var state = _settingsStore.GetState();
         return ToWireSettings(state.Settings);
     }
-
-    private object UpdateSettings(JsonElement parameters)
-    {
-        lock (_stateSync)
-        {
-            var before = _settingsStore.GetState().Settings;
-            var state = _settingsStore.Update(parameters);
-            if ((!PathsEqual(before.RootPath, state.Settings.RootPath) ||
-                 before.IncludeIncomplete != state.Settings.IncludeIncomplete) &&
-                !CurrentIndexMatchesSettings(state.Settings))
-            {
-                ClearCurrentIndex();
-            }
-
-            return ToWireSettings(state.Settings);
-        }
-    }
-
-
-
-
-
-
 
     private static object ToWireSettings(DesktopSettings settings)
     {
@@ -510,39 +479,6 @@ internal sealed partial class DesktopHostApplication : IJsonLineRpcHandler
         return root;
     }
 
-    private object GetSessionState()
-    {
-        lock (_stateSync)
-        {
-            return new
-            {
-                rootConfigured = !string.IsNullOrWhiteSpace(_currentRoot),
-                includeIncomplete = _currentIndex is null ? (bool?)null : _currentIncludeIncomplete,
-                cacheCount = _currentIndex?.VideoCaches.Count ?? 0,
-                lastScanCompletedAtUtc = _lastScanCompletedAtUtc
-            };
-        }
-    }
-
-    private bool CurrentIndexMatchesSettings(DesktopSettings settings)
-    {
-        lock (_stateSync)
-        {
-            if (_currentIndex is null ||
-                _currentIncludeIncomplete != settings.IncludeIncomplete)
-            {
-                return false;
-            }
-
-            // When the root is intentionally not persisted, the current index is
-            // still the validated root for this process lifetime. Otherwise it is
-            // reusable only when it matches the newly saved root.
-            return !settings.RememberRootPath
-                ? !string.IsNullOrWhiteSpace(_currentRoot)
-                : PathsEqual(_currentRoot, settings.RootPath);
-        }
-    }
-
     private static object GetCapabilities()
     {
         return new
@@ -567,22 +503,6 @@ internal sealed partial class DesktopHostApplication : IJsonLineRpcHandler
         };
     }
 
-
-    private void ClearCurrentIndex()
-    {
-        lock (_stateSync)
-        {
-            _indexGeneration++;
-            _mutationRefresh = null;
-            _completeScanCounts = null;
-            _indexSnapshot?.Invalidate();
-            _indexSnapshot = null;
-            _currentIndex = null;
-            _currentIndexToken = null;
-            _currentRoot = null;
-            _lastScanCompletedAtUtc = null;
-        }
-    }
 
     private void ReportProgress(HostProgressEvent progress)
     {
