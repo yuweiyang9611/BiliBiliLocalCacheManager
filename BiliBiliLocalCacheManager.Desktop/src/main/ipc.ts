@@ -1,7 +1,7 @@
 import { BrowserWindow, app, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { lstat, mkdir } from 'node:fs/promises';
 import { ExportSessionStore } from './export-session';
-import { availableSpace, exportSpaceWarning } from './disk-space';
+import { measureVolumes, exportSpaceWarning } from './disk-space';
 import path from 'node:path';
 import type {
   AppSettings,
@@ -216,7 +216,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   handle(channels.cancel, async (event) => {
     assertTrusted(event);
     const calls = [...(activeRequests.get(event.sender.id)?.calls.values() ?? [])];
-    let cancelled = false;
+    let cancelled = exportSessions.cancelPreparation(event.sender);
     for (const call of calls) cancelled = call.cancel() || cancelled;
     return cancelled;
   });
@@ -295,10 +295,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
       rootPath === undefined ? {} : { rootPath: rootPath === '' ? '' : assertPath(rootPath, 'rootPath') },
     )));
     transcodeDirectory = storage.transcodeCache.path;
-    const [original, transcode] = await Promise.all([
-      availableSpace(storage.originalCache.path),
-      availableSpace(transcodeDirectory, true),
-    ]);
+    const [original, transcode] = await measureVolumes(storage.originalCache.path, transcodeDirectory);
     if (original !== undefined) storage.originalCache.availableBytes = original;
     if (transcode !== undefined) storage.transcodeCache.availableBytes = transcode;
     return storage;
@@ -437,15 +434,14 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
       const outputPath = session.outputPath ?? exportSessions.setDestination(session,
         await chooseExportDestination(event, getWindow, suggestedName, 'media-directory'));
       if (!outputPath) return null;
-      const [outputFree, transcodeFree] = await Promise.all([
-        availableSpace(outputPath), availableSpace(transcodeDirectory, true),
-      ]);
-      if (event.sender.isDestroyed() || !exportSessions.isCurrent(event.sender.id, session)) return null;
-      const options = exportSpaceWarning(outputFree, transcodeFree);
+      const space = await exportSessions.prepare(session, measureVolumes(outputPath, transcodeDirectory));
+      if (!space) return null;
+      const options = exportSpaceWarning(...space);
       if (options) {
         const parent = BrowserWindow.fromWebContents(event.sender) ?? getWindow();
-        const choice = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-        if (event.sender.isDestroyed() || !exportSessions.isCurrent(event.sender.id, session)) return null;
+        const choice = await exportSessions.prepare(session,
+          parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
+        if (!choice) return null;
         if (choice.response !== 0) {
           exportSessions.clear(event.sender.id);
           return null;

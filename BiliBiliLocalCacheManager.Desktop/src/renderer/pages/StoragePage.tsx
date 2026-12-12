@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import type { AppSettings, StorageArea, StorageSnapshot } from '../../shared/contracts';
-import { formatAvailableSpace, isLowSpace } from '../../shared/disk-space';
+import { formatAvailableSpace, isLowSpace, lowSpaceLabel } from '../../shared/disk-space';
 import { Icon } from '../components/Icon';
 import { Metric } from '../components/Common';
 import { formatBytes } from '../display';
@@ -26,7 +26,7 @@ export const StoragePage = memo(function StoragePage({ storage, settings, status
     </section>}
     {status === 'ready' && low.length > 0 && <div className="disk-space-warning" role="alert">
       <Icon name="warning" />
-      <span>{low.join('和')}所在磁盘可用空间不足 1 GB。请手动释放空间后刷新统计。</span>
+      <span>{low.join('和')}所在磁盘可用空间不足 {lowSpaceLabel}。请手动释放空间后刷新统计。</span>
     </div>}
     <section className="card storage-chart"><div className="panel-heading"><div><h2>空间分布</h2><span>{storage.measurementWarning}</span></div><button className="button secondary" onClick={() => void refresh()} disabled={inspectionDisabled}><Icon name="refresh" />刷新统计</button></div>
       {status !== 'ready' ? <p role="status">{status === 'waiting' ? '正在等待存储统计…' : '存储统计读取失败，请点击刷新统计重试。'}</p>

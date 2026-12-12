@@ -1,4 +1,5 @@
-export const lowSpaceThreshold = 1024 ** 3;
+const lowSpaceThreshold = 1024 ** 3;
+export const lowSpaceLabel = `${lowSpaceThreshold / 1024 ** 3} GB`;
 
 export function isLowSpace(availableBytes: number | undefined): availableBytes is number {
   return availableBytes !== undefined && availableBytes < lowSpaceThreshold;

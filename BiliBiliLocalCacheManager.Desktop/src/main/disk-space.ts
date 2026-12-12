@@ -1,7 +1,7 @@
 import { statfs } from 'node:fs/promises';
 import path from 'node:path';
 import type { MessageBoxOptions } from 'electron';
-import { formatAvailableSpace, isLowSpace } from '../shared/disk-space';
+import { formatAvailableSpace, isLowSpace, lowSpaceLabel } from '../shared/disk-space';
 
 // Probe the directory itself so mounted volumes and per-user quotas are respected.
 // A fresh installation may not have created the transcode cache directory yet.
@@ -36,6 +36,10 @@ export async function availableSpace(directory?: string, allowMissingDirectory =
   }
 }
 
+export function measureVolumes(directory?: string, transcodeDirectory?: string) {
+  return Promise.all([availableSpace(directory), availableSpace(transcodeDirectory, true)]);
+}
+
 export function exportSpaceWarning(output: number | undefined, transcode: number | undefined): MessageBoxOptions | undefined {
   const details: string[] = [];
   if (isLowSpace(output)) details.push(`导出目录所在磁盘剩余 ${formatAvailableSpace(output)}`);
@@ -45,7 +49,7 @@ export function exportSpaceWarning(output: number | undefined, transcode: number
   return {
     type: 'warning',
     title: '磁盘空间不足',
-    message: '可用空间不足 1 GB，导出可能失败。',
+    message: `可用空间不足 ${lowSpaceLabel}，导出可能失败。`,
     detail: details.join('\n'),
     buttons: ['继续导出', '取消'],
     defaultId: 1,

@@ -517,6 +517,36 @@ describe('IPC Host contract wiring', () => {
 });
 
 describe('IPC export destinations', () => {
+  it.each([
+    ['cancel', 'probe'], ['unavailable', 'probe'], ['cancel', 'warning'], ['unavailable', 'warning'],
+  ])('does not dispatch an export after %s during the space %s', async (reason, stage) => {
+    const fake = createImmediateBridge();
+    unregister = registerIpc(fake.bridge, () => null);
+    const event = trustedEvent(913);
+    const pending = deferred();
+    electronMocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [path.resolve('output')] });
+    const probe = vi.spyOn(diskSpace, 'measureVolumes').mockImplementation(async () => {
+      if (stage === 'probe') await pending.promise;
+      return [0, undefined];
+    });
+    if (stage === 'warning') electronMocks.showMessageBox.mockReturnValueOnce(pending.promise);
+    const exporting = invoke(channels.exportMedia, event, path.resolve('cache'), [{ avid: '100' }], '', false, undefined, 'index-1');
+    await vi.waitFor(() => expect(stage === 'probe' ? probe : electronMocks.showMessageBox).toHaveBeenCalled());
+    if (reason === 'cancel') {
+      expect(await invoke(channels.cancel, trustedEvent(914))).toBe(false);
+      expect(await invoke(channels.cancel, event)).toBe(true);
+      expect(await invoke(channels.cancel, event)).toBe(false);
+      await expect(exporting).resolves.toBeNull();
+      pending.resolve({ response: 0 });
+    } else {
+      fake.bridge.emit('unavailable', 'Host exited');
+      pending.resolve({ response: 0 });
+      await expect(exporting).rejects.toThrow(/导出未启动/);
+    }
+    expect(fake.calls).toHaveLength(0);
+    expect(electronMocks.showMessageBox).toHaveBeenCalledTimes(stage === 'probe' ? 0 : 1);
+  });
+
   it.each([0, 1])('checks both volumes before dispatching a low-space export (choice %i)', async response => {
     const output = path.resolve('output');
     const transcode = path.resolve('artifacts');
@@ -525,7 +555,7 @@ describe('IPC export destinations', () => {
     const fake = createImmediateBridge({ 'storage.get': {
       originalCache: { ...area, path: root }, transcodeCache: { ...area, path: transcode }, trash: area, totalBytes: 0,
     } });
-    const probe = vi.spyOn(diskSpace, 'availableSpace').mockImplementation(async folder => folder === transcode ? 0 : 2 ** 31);
+    const probe = vi.spyOn(diskSpace, 'measureVolumes').mockResolvedValue([2 ** 31, 0]);
     unregister = registerIpc(fake.bridge, () => null);
     const event = trustedEvent(907);
     await expect(invoke(channels.storageGet, event, root)).resolves.toMatchObject({
@@ -534,7 +564,7 @@ describe('IPC export destinations', () => {
     electronMocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [output] });
     electronMocks.showMessageBox.mockResolvedValue({ response });
     const result = await invoke(channels.exportMedia, event, root, [{ avid: '100' }], '', false, undefined, 'index-1');
-    expect(probe).toHaveBeenCalledWith(output);
+    expect(probe).toHaveBeenCalledWith(output, transcode);
     expect(electronMocks.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
       detail: expect.stringContaining('转码缓存所在磁盘剩余 0 MB'),
     }));
