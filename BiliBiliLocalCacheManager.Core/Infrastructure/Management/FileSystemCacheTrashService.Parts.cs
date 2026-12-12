@@ -3,7 +3,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using BiliBiliLocalCacheManager.Core.Application.Models;
 using BiliBiliLocalCacheManager.Core.Domain.Models;
-using Microsoft.Win32.SafeHandles;
+using static BiliBiliLocalCacheManager.Core.Infrastructure.Management.CacheRootSafety;
+using static BiliBiliLocalCacheManager.Core.Infrastructure.Management.PartIdentityReader;
 
 namespace BiliBiliLocalCacheManager.Core.Infrastructure.Management;
 
@@ -12,28 +13,7 @@ public sealed partial class FileSystemCacheTrashService
     private const int PartMetadataSchemaVersion = 2;
 
     public CacheTrashPartTarget CapturePartTarget(string rootDirectory, BiliSegment segment)
-    {
-        ArgumentNullException.ThrowIfNull(segment);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(segment.Avid);
-        ArgumentOutOfRangeException.ThrowIfNegative(segment.PageIndex);
-        var root = Path.GetFullPath(rootDirectory);
-        ValidateRoot(root);
-        var parent = Path.Combine(root, segment.Avid.ToString(CultureInfo.InvariantCulture));
-        var path = Path.GetFullPath(segment.SegmentDirectory);
-        EnsureDirectChild(root, parent);
-        EnsureDirectChild(parent, path);
-        EnsurePhysicalDirectory(parent, "The parent video directory");
-        EnsurePhysicalDirectory(path, "The selected part directory");
-        using var parentLease = LeasePartDirectory(parent);
-        using var lease = LeasePartDirectory(path);
-        if (!string.Equals(Path.GetFullPath(segment.EntryJsonPath), Path.Combine(path, "entry.json"),
-                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-            throw new InvalidDataException("The indexed entry is not in the selected part directory.");
-        using var entry = OpenPartMetadata(segment.EntryJsonPath);
-        var hash = HashPartEntry(entry, segment.Avid, segment.PageIndex, segment.Cid);
-        return new CacheTrashPartTarget(segment.Avid, segment.PageIndex, path, hash,
-            GetPartDirectoryIdentity(path, lease));
-    }
+        => PartIdentityReader.CaptureTarget(rootDirectory, segment);
 
     public CacheTrashOperationResult MovePartToTrash(string rootDirectory, CacheTrashPartTarget target)
     {
@@ -55,9 +35,7 @@ public sealed partial class FileSystemCacheTrashService
             using var lease = LeasePartDirectory(path, allowDelete: true);
             EnsurePartTargetIdentity(path, lease, target);
             // Keep entry contents stable through validation; Windows requires closing child files before a directory rename.
-            using var entryLease = OpenPartMetadata(Path.Combine(path, "entry.json"));
-            if (HashPartEntry(entryLease, target.Avid, target.PageIndex) != target.EntryHash)
-                throw new InvalidDataException("The selected part changed after indexing; scan again.");
+            using var entryLease = OpenVerifiedEntry(path, target);
 
             var trashRoot = CacheStorageLayout.GetTrashDirectory(root);
             EnsureDirectChild(root, trashRoot);
@@ -94,8 +72,7 @@ public sealed partial class FileSystemCacheTrashService
             EnsurePhysicalDirectory(trashRoot, "The application trash directory");
             EnsurePartTargetIdentity(path, lease, target);
             if (ReadPartMetadata(path) != metadata) throw new InvalidDataException("Part metadata changed before moving.");
-            if (HashPartEntry(entryLease, target.Avid, target.PageIndex) != target.EntryHash)
-                throw new InvalidDataException("Part metadata changed before moving.");
+            VerifyEntry(entryLease, target, "Part metadata changed before moving.");
             entryLease.Dispose();
             if (OperatingSystem.IsWindows()) RenamePhysicalDirectoryByHandle(lease!, trashPath, "The selected part directory");
             else Directory.Move(path, trashPath);
@@ -105,41 +82,6 @@ public sealed partial class FileSystemCacheTrashService
         {
             return new(target.Avid, Directory.Exists(path), false, path, trashPath, exception.Message);
         }
-    }
-
-    private static SafeFileHandle? LeasePartDirectory(string path, bool allowDelete = false)
-        => OperatingSystem.IsWindows() ? OpenPhysicalDirectoryLease(path, "The selected cache directory", allowDelete) : null;
-
-    private static string GetPartDirectoryIdentity(string path, SafeFileHandle? lease)
-        => lease is null ? ReadUnixPartDirectoryIdentity(path)
-            : GetPhysicalDirectoryIdentity(lease, "The selected part directory").ToString();
-
-    private static void EnsurePartTargetIdentity(string path, SafeFileHandle? lease, CacheTrashPartTarget target)
-    {
-        EnsurePhysicalDirectory(path, "The selected part directory");
-        if (GetPartDirectoryIdentity(path, lease) != target.DirectoryIdentity)
-            throw new InvalidDataException("The selected part directory was replaced after indexing; scan again.");
-    }
-
-    private static string HashPartEntry(FileStream stream, long avid, int pageIndex, long? cid = null)
-        => HashPartEntry(ReadEntryBytes(stream, CancellationToken.None), avid, pageIndex, cid);
-
-    private static string HashPartEntry(ReadOnlyMemory<byte> bytes, long avid, int pageIndex, long? cid)
-    {
-        // The stream parser accepted UTF-8 BOMs. Strip one for parsing only;
-        // the identity hash must still cover every original byte.
-        var jsonBytes = bytes;
-        if (bytes.Span.StartsWith("\uFEFF"u8)) jsonBytes = jsonBytes[3..];
-        using var document = JsonDocument.Parse(jsonBytes);
-        var root = document.RootElement;
-        if (!root.TryGetProperty("avid", out var avidValue) || !avidValue.TryGetInt64(out var actualAvid) || actualAvid != avid ||
-            !root.TryGetProperty("page_data", out var page) ||
-            !page.TryGetProperty("page", out var number) || !number.TryGetInt32(out var actualPage) || actualPage != pageIndex)
-            throw new InvalidDataException("Part metadata no longer matches the indexed selection.");
-        if (cid is { } expectedCid && (!page.TryGetProperty("cid", out var cidValue) ||
-            cidValue.ValueKind != JsonValueKind.Number || !cidValue.TryGetInt64(out var actualCid) || actualCid != expectedCid))
-            throw new InvalidDataException("entry.json 的 page_data/cid 缺失、无效或已变化，请检查文件并重新扫描。");
-        return Convert.ToHexString(SHA256.HashData(bytes.Span));
     }
 
     private static PartTrashMetadata? ReadPartMetadata(string directory)

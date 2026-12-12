@@ -1,4 +1,6 @@
 using BiliBiliLocalCacheManager.Core.Application.Models;
+using static BiliBiliLocalCacheManager.Core.Infrastructure.Management.PhysicalFileLease;
+using static BiliBiliLocalCacheManager.Core.Infrastructure.Management.CacheRootSafety;
 
 namespace BiliBiliLocalCacheManager.Core.Infrastructure.Management;
 
