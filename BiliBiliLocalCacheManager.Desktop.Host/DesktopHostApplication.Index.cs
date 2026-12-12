@@ -8,26 +8,17 @@ namespace BiliBiliLocalCacheManager.Desktop.Host;
 
 internal sealed partial class DesktopHostApplication
 {
-    private CurrentIndexSnapshot? _indexSnapshot;
-
     private void ReportPartCaptureProgress(string requestId, string operation, int count)
         => ReportProgress(new HostProgressEvent(requestId, operation, "verifying", Current: count,
             Details: new { processedSegmentDirectories = count }, Phase: "measure"));
 
-    private long ReadIndexGeneration() { lock (_stateSync) return _indexGeneration; }
-
-    private void EnsureIndexGeneration(long generation)
-    {
-        lock (_stateSync) { if (generation != _indexGeneration) throw StaleIndexException(); }
-    }
-
     private object GetScanIssueLocation(JsonElement parameters)
     {
-        var snapshot = ResolveCurrentIndex(RequireIndexToken(parameters));
+        var snapshot = _indexSession.Resolve(RequireIndexToken(parameters));
         var id = parameters.OptionalInt32("issueId") ?? -1;
         if (id < 0 || id >= snapshot.Issues.Count) throw new RpcException("invalid_params", "Unknown scan issue.");
         var location = ResolveScanIssueDirectory(snapshot.Root, snapshot.Issues[id].Path);
-        EnsureIndexStillCurrent(snapshot);
+        _indexSession.EnsureCurrent(snapshot);
         return new { path = location };
     }
 

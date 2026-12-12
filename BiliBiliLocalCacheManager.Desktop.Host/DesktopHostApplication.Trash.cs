@@ -16,8 +16,7 @@ internal sealed partial class DesktopHostApplication
         IReadOnlyList<TrashMoveTarget> targets;
         if (parameters.TryGetProperty("targets", out _))
         {
-            snapshot = ResolveCurrentIndex(RequireIndexToken(parameters));
-            if (!PathsEqual(snapshot.Root, root)) throw StaleIndexException();
+            snapshot = _indexSession.Resolve(RequireIndexToken(parameters), root);
             var selections = ParseSelectionTargets(parameters);
             if (selections.Any(target => target.PageIndexes is { Count: > 0 }) &&
                 selections.Any(target => target.PageIndexes is not { Count: > 0 }))
@@ -49,7 +48,7 @@ internal sealed partial class DesktopHostApplication
         await _mutationGate.WaitAsync(cancellationToken);
         try
         {
-            if (snapshot is not null) EnsureIndexStillCurrent(snapshot);
+            if (snapshot is not null) _indexSession.EnsureCurrent(snapshot);
             var result = await Task.Run(() =>
             {
                 var moved = new List<string>();
@@ -88,7 +87,7 @@ internal sealed partial class DesktopHostApplication
                         moved.Add(target.Id);
                         if (item.TrashPath is not null) entryIds.Add(item.TrashPath);
                         items.Add(new(avidText, target.PageIndex, true, item.TrashPath, BoundTrashError(item.ErrorMessage)));
-                        InvalidateAfterMutation(root, target.Avid);
+                        _indexSession.InvalidateAfterMutation(root, target.Avid);
                     }
                     else
                     {
@@ -213,7 +212,7 @@ internal sealed partial class DesktopHostApplication
                         restored.Add(entryId);
                         items.Add(new(entryId, entry.Avid.ToString(System.Globalization.CultureInfo.InvariantCulture),
                             entry.PageIndex, true, BoundTrashError(operation.ErrorMessage)));
-                        InvalidateAfterMutation(root, entry.Avid);
+                        _indexSession.InvalidateAfterMutation(root, entry.Avid);
                     }
                     else
                     {

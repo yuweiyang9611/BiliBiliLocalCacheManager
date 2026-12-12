@@ -103,71 +103,21 @@ internal sealed partial class DesktopHostApplication
         var requirements = new List<ExportTranscodeRequirementDto>();
         var requests = OrderMediaTargets(index, selections, failures);
         if (requests.Count == 0 || failures.Count > 0) return new ExportBatchResultDto(null, 0, failures, false, requirements);
-        using var destinationGuard = new ExportDirectoryGuard(requestedOutputPath, allowRename: false);
-        var destination = ResolveBatchExportDirectory(requestedOutputPath);
-        string? stagingDirectory = null;
-        ExportDirectoryGuard? stagingGuard = null;
+        using var batch = new ExportBatchTransaction(requestedOutputPath, requests.Count);
         var exportService = _exportService ??= new CacheExportService(_artifactStore);
         await using var protection = new PlaybackPreparationProtection(_artifactStore, cancellationToken, ExportProtectionTimeProviderForTesting);
-        var preparedCount = 0;
-        var prepared = new List<(CachePlaybackPlan Plan, PlaybackMaterializationResult Result, string Output)>();
-        var outputLeases = new List<FileStream>();
-        // Linux file shares do not prevent native writes. Recheck the version of each hashed
-        // file just before publication without retaining a descriptor for every part.
-        var linuxOutputVersions = new Dictionary<string, ExportDirectoryGuard.LinuxOutputVersion>(StringComparer.Ordinal);
-        void ReleaseOutputs()
-        {
-            foreach (var lease in outputLeases) lease.Dispose();
-            outputLeases.Clear();
-        }
-
-        string? RollbackStaging()
-        {
-            ReleaseOutputs();
-            if (stagingDirectory is null) return null;
-            var location = ExportDirectoryGuard.FormatStagingLocation(stagingDirectory);
-            if (stagingGuard is null || !destinationGuard.IsCurrent || !stagingGuard.IsCurrent)
-                return $"无法确认暂存目录的身份，已跳过清理。请核对：{location}";
-            try { Directory.Delete(stagingDirectory, recursive: true); }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                return $"导出暂存目录未能完全清理，请核对：{location}";
-            }
-            return null;
-        }
-
-        ExportBatchResultDto RollbackBatch(Exception? exception = null, CachePlaybackPlan? plan = null)
-        {
-            if (exception is not null)
-                failures.Add(new(plan?.Avid.ToString() ?? "", plan?.PageIndex,
-                    BoundWireString(plan?.Title), BoundWireString(exception.Message)));
-            if (RollbackStaging() is { } warning)
-            {
-                if (failures.Count == 0) failures.Add(new("", null, "", warning));
-                else failures[0] = failures[0] with { Message = BoundWireString(warning + Environment.NewLine + failures[0].Message) };
-                // A failed rollback needs attention before starting a fresh export and consent flow.
-                return new(null, 0, failures, false, []);
-            }
-            return new(null, 0, failures, false, requirements);
-        }
-
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var stagingName = $".{Path.GetFileName(destination)}.{Guid.NewGuid():N}.staging";
-            stagingGuard = destinationGuard.CreateStagingDirectory(stagingName);
-            stagingDirectory = Path.Combine(requestedOutputPath, stagingName);
-            AfterExportStagingCreatedForTesting?.Invoke(stagingDirectory);
+            batch.Begin(AfterExportStagingCreatedForTesting);
             for (var ordinal = 0; ordinal < requests.Count; ordinal++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var target = requests[ordinal];
-                var cache = target.Cache;
-                destinationGuard.Validate();
-                stagingGuard.Validate();
+                batch.ValidateStaging();
+                var (cache, page) = requests[ordinal];
                 try
                 {
-                    var plan = _playbackService.CreatePagePlan(cache, target.Page);
+                    var plan = _playbackService.CreatePagePlan(cache, page);
                     var progress = new InlineProgress<PlaybackPreparationProgress>(value =>
                         ReportProgress(new HostProgressEvent(requestId, "export", value.Stage, value.Percentage,
                             ordinal + 1, requests.Count, $"av{cache.Avid} P{plan.PageIndex}",
@@ -176,115 +126,55 @@ internal sealed partial class DesktopHostApplication
                     if (!materialization.Succeeded || string.IsNullOrWhiteSpace(materialization.OutputPath))
                         throw new IOException(materialization.Message);
                     protection.Register(materialization.OutputPath);
-                    destinationGuard.Validate();
-                    stagingGuard.Validate();
-                    var videoDirectory = Path.Combine(stagingDirectory,
-                        PortableFileNaming.BuildVideoDirectoryName(cache.Title, cache.Avid));
-                    Directory.CreateDirectory(videoDirectory);
-                    using var videoGuard = new ExportDirectoryGuard(videoDirectory, allowRename: false);
-                    var output = Path.Combine(videoDirectory,
-                        PortableFileNaming.BuildPartFileName(plan.PartName, cache.Avid, plan.PageIndex));
-                    await CopyAtomicallyAsync(materialization.OutputPath, output, protection.Token, bytes =>
+                    await batch.StageAsync(cache.Title, plan, materialization, protection.Token, bytes =>
                         ReportProgress(new HostProgressEvent(requestId, "export", "copying", Current: ordinal + 1,
                             Total: requests.Count, Details: new { bytesCopied = bytes }, Phase: "copy")));
-                    preparedCount++;
-                    prepared.Add((plan.SelectedPlan, materialization, output));
                 }
                 catch (ExportTranscodeRequiredException exception)
                 {
                     var requirement = exception.Requirement;
-                    requirements.Add(new(cache.Avid.ToString(), target.Page, BoundWireString(cache.Title),
+                    requirements.Add(new(cache.Avid.ToString(), page, BoundWireString(cache.Title),
                         requirement.ApprovalToken, requirement.ProcessingKind, BoundWireString(requirement.Reason), BoundWireString(requirement.Impact)));
                 }
                 catch (Exception) when (protection.Failure is not null)
                 {
-                    throw new IOException("Export preparation protection failed: " + protection.Failure.Message, protection.Failure);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception exception)
-                {
-                    failures.Add(new(cache.Avid.ToString(), target.Page,
-                        BoundWireString(cache.Title), BoundWireString(exception.Message)));
-                }
-            }
-            if (failures.Count > 0 || requirements.Count > 0) return RollbackBatch();
-            for (var ordinal = 0; ordinal < prepared.Count; ordinal++)
-            {
-                var item = prepared[ordinal];
-                try
-                {
-                    PlaybackBatchLauncher.ValidateLocalFile(item.Output);
-                    if (OperatingSystem.IsLinux())
-                        linuxOutputVersions.Add(item.Output, ExportDirectoryGuard.ReadLinuxOutputVersion(item.Output));
-                    else
-                        outputLeases.Add(new FileStream(item.Output, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete));
-                    var progress = new InlineProgress<PlaybackPreparationProgress>(value =>
-                        ReportProgress(new HostProgressEvent(requestId, "export", value.Stage, Current: requests.Count + ordinal + 1,
-                            Total: requests.Count * 2, Details: new { bytesProcessed = value.ProcessedBytes }, Phase: value.Phase)));
-                    await exportService.ValidatePreparedAsync(item.Plan, item.Result, progress, protection.Token, item.Output);
-                }
-                catch (Exception) when (protection.Failure is not null)
-                {
-                    return RollbackBatch(new IOException("Export preparation protection failed: " + protection.Failure.Message,
-                        protection.Failure), item.Plan);
+                    throw ExportBatchTransaction.ProtectionFailure(protection.Failure);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
-                    return RollbackBatch(exception, item.Plan);
+                    failures.Add(new(cache.Avid.ToString(), page, BoundWireString(cache.Title), BoundWireString(exception.Message)));
                 }
             }
-            await protection.StopAsync();
-            if (protection.Failure is not null) throw new IOException("Export preparation protection failed: " + protection.Failure.Message);
-            cancellationToken.ThrowIfCancellationRequested();
-            // Windows can refuse a parent-directory rename while a child file is open.
-            // Keep outputs read-only through verification, then release just before publication.
-            ReleaseOutputs();
-            while (true)
+
+            if (failures.Count == 0 && requirements.Count == 0)
             {
-                destinationGuard.Validate();
-                stagingGuard.Validate();
-                foreach (var item in prepared)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    try
-                    {
-                        PlaybackBatchLauncher.ValidateLocalFile(item.Output);
-                        if (OperatingSystem.IsLinux() &&
-                            linuxOutputVersions[item.Output] != ExportDirectoryGuard.ReadLinuxOutputVersion(item.Output))
-                            throw new IOException("Staged export media changed before batch publication; retry the complete batch.");
-                    }
-                    catch (Exception exception) when (exception is not OperationCanceledException)
-                    {
-                        return RollbackBatch(exception, item.Plan);
-                    }
-                }
-                try
-                {
-                    Directory.Move(stagingDirectory!, destination);
-                    stagingDirectory = null;
-                    break;
-                }
-                catch (IOException) when (Directory.Exists(destination) || File.Exists(destination))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    destination = ResolveBatchExportDirectory(requestedOutputPath);
-                }
+                var destination = await batch.PublishAsync(exportService, protection, cancellationToken, ordinal =>
+                    new InlineProgress<PlaybackPreparationProgress>(value =>
+                        ReportProgress(new HostProgressEvent(requestId, "export", value.Stage, Current: requests.Count + ordinal + 1,
+                            Total: requests.Count * 2, Details: new { bytesProcessed = value.ProcessedBytes }, Phase: value.Phase))));
+                return new ExportBatchResultDto(destination, requests.Count, failures, true, requirements);
             }
-            return new ExportBatchResultDto(destination, preparedCount, failures, true, requirements);
         }
         catch (OperationCanceledException)
         {
-            if (RollbackStaging() is { } warning) throw new RpcException("cancelled", $"导出已取消。{warning}");
+            if (batch.Rollback() is { } warning) throw new RpcException("cancelled", $"导出已取消。{warning}");
             throw;
         }
         catch (Exception exception)
         {
-            return RollbackBatch(exception);
+            var plan = (exception as ExportVerificationException)?.Plan;
+            failures.Add(new(plan?.Avid.ToString() ?? "", plan?.PageIndex,
+                BoundWireString(plan?.Title), BoundWireString(exception.Message)));
         }
-        finally
+
+        if (batch.Rollback() is { } rollbackWarning)
         {
-            stagingGuard?.Dispose();
+            if (failures.Count == 0) failures.Add(new("", null, "", rollbackWarning));
+            else failures[0] = failures[0] with { Message = BoundWireString(rollbackWarning + Environment.NewLine + failures[0].Message) };
+            // A failed rollback needs attention before starting a fresh export and consent flow.
+            requirements.Clear();
         }
+        return new ExportBatchResultDto(null, 0, failures, false, requirements);
     }
 
     private static List<(BiliVideoCache Cache, int Page)> OrderMediaTargets(CacheIndex index,
@@ -315,14 +205,8 @@ internal sealed partial class DesktopHostApplication
         cancellationToken.ThrowIfCancellationRequested();
         if (!parameters.TryGetProperty("indexToken", out _))
             return ResolveIndexAsync(requestId, operation, root, includeIncomplete, cancellationToken);
-        var token = RequireIndexToken(parameters);
-        lock (_stateSync)
-        {
-            var snapshot = ResolveCurrentIndex(token);
-            if (!PathsEqual(snapshot.Root, root) || _currentIncludeIncomplete != includeIncomplete)
-                throw StaleIndexException();
-            return Task.FromResult(snapshot.Index);
-        }
+        var snapshot = _indexSession.Resolve(RequireIndexToken(parameters), root, includeIncomplete);
+        return Task.FromResult(snapshot.Index);
     }
 
     private async Task<object> ExportDiagnosticsAsync(
@@ -334,7 +218,7 @@ internal sealed partial class DesktopHostApplication
         return await _diagnosticExporter.ExportAsync(
             destination,
             _settingsStore.GetState(),
-            GetSessionState(),
+            _indexSession.GetDiagnostics(),
             sessionRootPath,
             cancellationToken);
     }
