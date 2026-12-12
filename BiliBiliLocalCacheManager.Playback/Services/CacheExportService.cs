@@ -19,7 +19,7 @@ public sealed class CacheExportService : ICacheExportMaterializationService
     private readonly object _requirementLock = new();
     private readonly byte[] _approvalKey = RandomNumberGenerator.GetBytes(32);
     private readonly ConcurrentDictionary<string, PreparedArtifact> _prepared = new();
-    private readonly ConcurrentDictionary<string, ExportTranscodeRequirement> _requirements = new();
+    private readonly Dictionary<string, ExportTranscodeRequirement> _requirements = new();
     private readonly ConditionalWeakTable<PlaybackMaterializationResult, PreparationReceipt> _receipts = new();
 
     public CacheExportService(IPlaybackArtifactStore artifactStore, IExportMediaProcessor? processor = null)
@@ -35,7 +35,10 @@ public sealed class CacheExportService : ICacheExportMaterializationService
         _requirementLimit = requirementLimit;
     }
 
-    internal int PendingRequirementCount => _requirements.Count;
+    internal int PendingRequirementCount
+    {
+        get { lock (_requirementLock) return _requirements.Count; }
+    }
 
     public async Task<PlaybackMaterializationResult> MaterializeAsync(CachePlaybackPlan plan,
         IReadOnlyCollection<string> approvals, IProgress<PlaybackPreparationProgress>? progress, CancellationToken cancellationToken)
@@ -67,7 +70,10 @@ public sealed class CacheExportService : ICacheExportMaterializationService
             if (!approvals.Contains(requirement.ApprovalToken, StringComparer.Ordinal))
                 throw new ExportTranscodeRequiredException(requirement);
         }
-        if (_requirements.TryGetValue(sourceIdentity, out var knownRequirement)) Require(knownRequirement);
+        // Evicting a full cache and recording the new requirement form one update for readers.
+        ExportTranscodeRequirement? knownRequirement;
+        lock (_requirementLock) knownRequirement = _requirements.GetValueOrDefault(sourceIdentity);
+        if (knownRequirement is not null) Require(knownRequirement);
         if (_prepared.TryGetValue(sourceIdentity, out var cached))
         {
             if (cached.Requirement is not null) Require(cached.Requirement);

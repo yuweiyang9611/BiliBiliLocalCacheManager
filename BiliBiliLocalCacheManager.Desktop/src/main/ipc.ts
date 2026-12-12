@@ -1,6 +1,7 @@
 import { BrowserWindow, app, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { lstat, mkdir } from 'node:fs/promises';
 import { ExportSessionStore } from './export-session';
+import { measureVolumes, exportSpaceWarning } from './disk-space';
 import path from 'node:path';
 import type {
   AppSettings,
@@ -66,6 +67,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   };
   const activeRequests = new Map<number, SenderState>();
   const exportSessions = new ExportSessionStore();
+  let transcodeDirectory: string | undefined;
   const handlers: Array<[string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown]> = [];
   // Include the entire IPC invocation, including native dialogs before a Host
   // call starts. Host-call tracking alone leaves a reload race in those gaps.
@@ -175,7 +177,9 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   });
   handle(channels.initialState, async (event) => {
     assertTrusted(event);
-    return validateInitialState(await track(event, host('initialState')));
+    const initial = validateInitialState(await track(event, host('initialState')));
+    transcodeDirectory = initial.storage.transcodeCache.path;
+    return initial;
   });
   handle(channels.settingsUpdate, async (event, patch) => {
     assertTrusted(event);
@@ -212,7 +216,7 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   handle(channels.cancel, async (event) => {
     assertTrusted(event);
     const calls = [...(activeRequests.get(event.sender.id)?.calls.values() ?? [])];
-    let cancelled = false;
+    let cancelled = exportSessions.cancelPreparation(event.sender);
     for (const call of calls) cancelled = call.cancel() || cancelled;
     return cancelled;
   });
@@ -286,10 +290,15 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
   });
   handle(channels.storageGet, async (event, rootPath) => {
     assertTrusted(event);
-    return validateStorageSnapshot(await track(event, host(
+    const storage = validateStorageSnapshot(await track(event, host(
       'storage.get',
       rootPath === undefined ? {} : { rootPath: rootPath === '' ? '' : assertPath(rootPath, 'rootPath') },
     )));
+    transcodeDirectory = storage.transcodeCache.path;
+    const [original, transcode] = await measureVolumes(storage.originalCache.path, transcodeDirectory);
+    if (original !== undefined) storage.originalCache.availableBytes = original;
+    if (transcode !== undefined) storage.transcodeCache.availableBytes = transcode;
+    return storage;
   });
   handle(channels.artifactsCleanup, async (event) => {
     assertTrusted(event);
@@ -425,6 +434,19 @@ export function registerIpc(bridge: DesktopHostBridge, getWindow: () => BrowserW
       const outputPath = session.outputPath ?? exportSessions.setDestination(session,
         await chooseExportDestination(event, getWindow, suggestedName, 'media-directory'));
       if (!outputPath) return null;
+      const space = await exportSessions.prepare(session, measureVolumes(outputPath, transcodeDirectory));
+      if (!space) return null;
+      const options = exportSpaceWarning(...space);
+      if (options) {
+        const parent = BrowserWindow.fromWebContents(event.sender) ?? getWindow();
+        const choice = await exportSessions.prepare(session,
+          parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
+        if (!choice) return null;
+        if (choice.response !== 0) {
+          exportSessions.clear(event.sender.id);
+          return null;
+        }
+      }
       const call = host('export', {
         rootPath: session.rootPath,
         indexToken: session.indexToken,

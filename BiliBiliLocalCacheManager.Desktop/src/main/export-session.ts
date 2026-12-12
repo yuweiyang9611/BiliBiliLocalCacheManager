@@ -18,6 +18,7 @@ type ExportSession = ExportRequest & {
   approved: Set<string>;
   requested: Set<string>;
   busy: boolean;
+  cancelPreparation?: () => void;
   onDestroyed(): void;
 };
 
@@ -53,6 +54,30 @@ export class ExportSessionStore {
 
   isCurrent(senderId: number, session: ExportSession): boolean {
     return this.sessions.get(senderId) === session;
+  }
+
+  // A disk check can run before there is a cancellable Host call. Once dispatched,
+  // cancellation must go through the Host so a committed result still reaches the UI.
+  async prepare<T>(session: ExportSession, operation: Promise<T>): Promise<T | null> {
+    const cancelled = new Promise<null>(resolve => { session.cancelPreparation = () => resolve(null); });
+    try {
+      const result = await Promise.race([operation, cancelled]);
+      if (session.sender.isDestroyed()) return null;
+      if (!this.isCurrent(session.sender.id, session))
+        throw new Error('导出未启动，导出会话已失效。请重新扫描后重试。');
+      if (result === null) this.clear(session.sender.id);
+      return result;
+    } finally {
+      delete session.cancelPreparation;
+    }
+  }
+
+  cancelPreparation(sender: Sender): boolean {
+    const session = this.sessions.get(sender.id);
+    if (!session?.cancelPreparation || session.sender !== sender) return false;
+    session.cancelPreparation();
+    delete session.cancelPreparation;
+    return true;
   }
 
   setDestination(session: ExportSession, outputPath: string | null): string | null {

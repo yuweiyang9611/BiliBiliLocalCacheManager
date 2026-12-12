@@ -86,6 +86,7 @@ export interface StorageArea {
   bytes: number;
   itemCount: number;
   path?: string;
+  availableBytes?: number;
 }
 
 export interface StorageSnapshot {

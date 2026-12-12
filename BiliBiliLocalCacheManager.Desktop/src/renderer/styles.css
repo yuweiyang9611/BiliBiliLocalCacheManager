@@ -171,6 +171,8 @@ code { color: #8eb7f8; font: 10px ui-monospace, SFMono-Regular, Consolas, monosp
 .metric-card span, .metric-card small { color: var(--muted); font-size: 10px; }
 .metric-card strong { color: var(--text); font-size: 22px; font-weight: 620; }
 .storage-chart { padding-bottom: 12px; }
+.disk-space-warning { display: flex; gap: 8px; align-items: center; padding: 10px 14px; color: var(--amber); background: rgba(246, 189, 96, .1); border-radius: 8px; font-size: 13px; line-height: 1.5; }
+.disk-space-warning svg { width: 17px; height: 17px; flex-shrink: 0; }
 .bar-row { padding: 12px 16px 0; }
 .bar-row > div:first-child { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
 .bar-row b { color: #c9d4e6; font-weight: 500; }
