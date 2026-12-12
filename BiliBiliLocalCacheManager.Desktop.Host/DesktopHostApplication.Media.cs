@@ -205,14 +205,8 @@ internal sealed partial class DesktopHostApplication
         cancellationToken.ThrowIfCancellationRequested();
         if (!parameters.TryGetProperty("indexToken", out _))
             return ResolveIndexAsync(requestId, operation, root, includeIncomplete, cancellationToken);
-        var token = RequireIndexToken(parameters);
-        lock (_stateSync)
-        {
-            var snapshot = ResolveCurrentIndex(token);
-            if (!PathsEqual(snapshot.Root, root) || _currentIncludeIncomplete != includeIncomplete)
-                throw StaleIndexException();
-            return Task.FromResult(snapshot.Index);
-        }
+        var snapshot = _indexSession.Resolve(RequireIndexToken(parameters), root, includeIncomplete);
+        return Task.FromResult(snapshot.Index);
     }
 
     private async Task<object> ExportDiagnosticsAsync(
@@ -224,7 +218,7 @@ internal sealed partial class DesktopHostApplication
         return await _diagnosticExporter.ExportAsync(
             destination,
             _settingsStore.GetState(),
-            GetSessionState(),
+            _indexSession.GetDiagnostics(),
             sessionRootPath,
             cancellationToken);
     }
