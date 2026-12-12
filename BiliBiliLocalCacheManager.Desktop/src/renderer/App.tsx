@@ -563,7 +563,8 @@ export function App() {
         status: facts.status === 'succeeded' ? 'success' : facts.status, succeeded: facts.succeeded, failures });
       notify(facts.status === 'failed' ? 'error' : facts.status === 'partial' ? 'info' : 'success', `已将 ${facts.succeeded} 个页面交给播放器，失败 ${facts.failed} 项。`);
     }
-  }, [activeRootPath, currentIndexToken, notify, run, settings.includeIncomplete, settings.playerPreference, targets]);
+    invalidateStorage();
+  }, [activeRootPath, currentIndexToken, invalidateStorage, notify, run, settings.includeIncomplete, settings.playerPreference, targets]);
 
   const exportMedia = useCallback(async (explicitTargets?: SelectionTarget[], retry?: BatchReport, confirmation?: ExportConfirmation) => {
     if (retry && retry.indexToken !== currentIndexToken) return;
@@ -597,7 +598,8 @@ export function App() {
     } else if (result === null) {
       setBatchReport({ ...context, status: 'cancelled', succeeded: 0, failures: [] });
     }
-  }, [activeRootPath, currentIndexToken, focusedItem, notify, run, settings.includeIncomplete, targets]);
+    invalidateStorage();
+  }, [activeRootPath, currentIndexToken, focusedItem, invalidateStorage, notify, run, settings.includeIncomplete, targets]);
 
   const moveToTrash = useCallback(() => {
     const requestedTargets = targets.map(target => ({ ...target, ...(target.pageIndexes ? { pageIndexes: [...target.pageIndexes] } : {}) }));

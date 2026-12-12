@@ -46,6 +46,7 @@ vi.mock('electron', () => ({
 }));
 
 import { registerIpc } from './ipc';
+import * as diskSpace from './disk-space';
 import { IpcError, unwrapIpcResult } from '../shared/ipc-result';
 
 interface Deferred {
@@ -63,6 +64,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   unregister?.();
   unregister = undefined;
 });
@@ -515,6 +517,31 @@ describe('IPC Host contract wiring', () => {
 });
 
 describe('IPC export destinations', () => {
+  it.each([0, 1])('checks both volumes before dispatching a low-space export (choice %i)', async response => {
+    const output = path.resolve('output');
+    const transcode = path.resolve('artifacts');
+    const root = path.resolve('cache');
+    const area = { bytes: 0, itemCount: 0 };
+    const fake = createImmediateBridge({ 'storage.get': {
+      originalCache: { ...area, path: root }, transcodeCache: { ...area, path: transcode }, trash: area, totalBytes: 0,
+    } });
+    const probe = vi.spyOn(diskSpace, 'availableSpace').mockImplementation(async folder => folder === transcode ? 0 : 2 ** 31);
+    unregister = registerIpc(fake.bridge, () => null);
+    const event = trustedEvent(907);
+    await expect(invoke(channels.storageGet, event, root)).resolves.toMatchObject({
+      originalCache: { availableBytes: 2 ** 31 }, transcodeCache: { availableBytes: 0 },
+    });
+    electronMocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [output] });
+    electronMocks.showMessageBox.mockResolvedValue({ response });
+    const result = await invoke(channels.exportMedia, event, root, [{ avid: '100' }], '', false, undefined, 'index-1');
+    expect(probe).toHaveBeenCalledWith(output);
+    expect(electronMocks.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.stringContaining('转码缓存所在磁盘剩余 0 MB'),
+    }));
+    expect(fake.calls.map(call => call.method)).toEqual(response === 0 ? ['storage.get', 'export'] : ['storage.get']);
+    if (response === 1) expect(result).toBeNull();
+  });
+
   it('opens the published batch by task ID without a history store and copies the original path after a move', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'blcm-export-actions-'));
     try {
@@ -649,6 +676,7 @@ describe('IPC export destinations', () => {
       failures: [{ avid: '100', pageIndex: 1, title: 'P1', message: 'Disk full' }] });
     const failed = await first as { confirmationId: string };
     const retry = invoke(channels.exportMedia, event, root, targets, '', false, { id: failed.confirmationId, approvals: [] }, 'index-1');
+    await vi.waitFor(() => expect(fake.calls).toHaveLength(3));
     fake.pending.get(fake.calls[2].id)!.resolve({ published: true, outputPath: path.resolve('exports', 'cache-export'), exportedCount: 1, failures: [] });
     await retry;
     expect(electronMocks.showOpenDialog).toHaveBeenCalledTimes(1);
