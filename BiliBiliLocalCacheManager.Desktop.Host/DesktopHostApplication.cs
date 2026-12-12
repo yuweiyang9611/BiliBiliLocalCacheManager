@@ -325,97 +325,6 @@ internal sealed partial class DesktopHostApplication : IJsonLineRpcHandler
             .ToArray();
     }
 
-    private static string ResolveBatchExportDirectory(string requestedOutputPath)
-    {
-        string parent;
-        string baseName;
-        if (Directory.Exists(requestedOutputPath))
-        {
-            parent = requestedOutputPath;
-            baseName = CacheStorageLayout.ExportBatchDirectoryName;
-        }
-        else
-        {
-            parent = Path.GetDirectoryName(requestedOutputPath) ??
-                     throw new IOException("The export output path has no parent directory.");
-            baseName = Path.GetFileNameWithoutExtension(requestedOutputPath);
-            if (string.IsNullOrWhiteSpace(baseName))
-            {
-                baseName = CacheStorageLayout.ExportBatchDirectoryName;
-            }
-        }
-
-        var candidate = Path.Combine(parent, baseName);
-        for (var suffix = 2; File.Exists(candidate) || Directory.Exists(candidate); suffix++)
-        {
-            candidate = Path.Combine(parent, $"{baseName} ({suffix})");
-        }
-
-        return candidate;
-    }
-
-    private static async Task CopyAtomicallyAsync(
-        string sourcePath,
-        string destinationPath,
-        CancellationToken cancellationToken,
-        Action<long>? reportProgress = null)
-    {
-        var source = Path.GetFullPath(sourcePath);
-        var destination = Path.GetFullPath(destinationPath);
-        if (PathsEqual(source, destination))
-        {
-            throw new IOException("The export source and destination are the same file.");
-        }
-
-        var parent = Path.GetDirectoryName(destination) ??
-                     throw new IOException("The export destination has no parent directory.");
-        var temporaryPath = Path.Combine(
-            parent,
-            $".{Guid.NewGuid():N}.writing");
-        try
-        {
-            await using (var input = new FileStream(
-                             source,
-                             FileMode.Open,
-                             FileAccess.Read,
-                             FileShare.Read,
-                             128 * 1024,
-                             useAsync: true))
-            await using (var output = new FileStream(
-                             temporaryPath,
-                             FileMode.CreateNew,
-                             FileAccess.Write,
-                             FileShare.None,
-                             128 * 1024,
-                             useAsync: true))
-            {
-                var buffer = new byte[128 * 1024];
-                long copied = 0;
-                var nextReport = Environment.TickCount64;
-                int read;
-                while ((read = await input.ReadAsync(buffer, cancellationToken)) > 0)
-                {
-                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-                    copied += read;
-                    if (Environment.TickCount64 >= nextReport)
-                    {
-                        reportProgress?.Invoke(copied);
-                        nextReport = Environment.TickCount64 + 250;
-                    }
-                }
-                reportProgress?.Invoke(copied);
-                await output.FlushAsync(cancellationToken);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporaryPath, destination, overwrite: true);
-        }
-        finally
-        {
-            TryDelete(temporaryPath);
-        }
-    }
-
     private void TryPersistScanSettings(string root, bool includeIncomplete)
     {
         try
@@ -563,20 +472,6 @@ internal sealed partial class DesktopHostApplication : IJsonLineRpcHandler
                    .InformationalVersion ??
                typeof(DesktopHostApplication).Assembly.GetName().Version?.ToString() ??
                "unknown";
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch
-        {
-        }
     }
 
     private sealed record SelectionTargetRequest(long Avid, IReadOnlyList<int>? PageIndexes);
