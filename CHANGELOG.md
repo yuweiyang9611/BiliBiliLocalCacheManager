@@ -4,8 +4,15 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
+### Added
+
+- Storage shows available space on the original and transcode cache volumes. Before an MP4 export, the app checks the destination and transcode volumes and offers to cancel or continue if either has less than 1 GiB available.
+
 ### Fixed
 
+- Keep concurrent reads of pending transcode confirmations consistent during cache eviction.
 - Validate every entry in a confirmed Windows trash snapshot before permanent deletion. Restore videos and parts containing nested links without traversing those links.
 - Preserve undo for entries that remain in the trash after a manual restore or purge.
 - Verify each media fragment before joining it, preserve additional audio tracks, and exclude previous export batches from source discovery.
@@ -21,6 +28,8 @@ All notable changes to this project are documented in this file.
 - The renderer recovery E2E fixture is type-checked against the desktop API, so a missing method fails type checking.
 - Extract library search scheduling and export confirmation session management into dedicated renderer and main-process modules (`useLibrarySearch` and `ExportSessionStore`).
 - Route playback artifact protection and playlist creation through `IPlaybackArtifactStore`, and decouple `JsonLineRpcServer` from `DesktopHostApplication` via `IJsonLineRpcHandler`.
+- Isolate batch export publication and rollback, centralize index session state, and share part identity checks between the scanner and the trash service.
+- Update the desktop build dependencies minimatch, cross-spawn and tar.
 
 ## [0.6.2] - 2026-11-29
 
