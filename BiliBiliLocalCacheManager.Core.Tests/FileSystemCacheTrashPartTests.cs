@@ -1,4 +1,5 @@
 using System.Text.Json;
+using BiliBiliLocalCacheManager.Core.Application.Models;
 using BiliBiliLocalCacheManager.Core.Infrastructure;
 using BiliBiliLocalCacheManager.Core.Infrastructure.Management;
 using BiliBiliLocalCacheManager.Core.Infrastructure.Scanning;
@@ -107,16 +108,25 @@ public sealed class FileSystemCacheTrashPartTests : IDisposable
         Assert.Empty(service.ListEntries(_root));
     }
 
-    [Fact]
-    public void Capture_Utf8BomMetadataPreservesByteHashAndCanMovePart()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(8192)]
+    public void ScanAndDirectCapture_BindTheSameOriginalBytesAndDirectory(int padding)
     {
         var directory = CreatePart(100, "c1", 1);
         var entryPath = Path.Combine(directory, "entry.json");
-        var json = File.ReadAllText(entryPath);
+        var json = File.ReadAllText(entryPath) + new string(' ', padding);
         File.WriteAllText(entryPath, json, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        CreatePart(100, "c2", 2);
         var service = new FileSystemCacheTrashService();
-        var segment = Assert.Single(new FileSystemCacheIndexBuilder().BuildIndex(_root).ByAvid[100].Segments);
-        var target = service.CapturePartTarget(_root, segment);
+        var report = new FileSystemCacheIndexBuilder().BuildIndexWithReport(_root,
+            new CacheIndexBuildOptions { CapturePartIdentities = true });
+        var segment = report.Index.ByAvid[100].Segments.Single(item => item.PageIndex == 1);
+        var target = Assert.IsType<CacheTrashPartTarget>(report.PartIdentities![segment].Target);
+        var direct = service.CapturePartTarget(_root, segment);
+        Assert.Equal(direct.SourcePath, target.SourcePath);
+        Assert.Equal(direct.DirectoryIdentity, target.DirectoryIdentity);
+        Assert.Equal(direct.EntryHash, target.EntryHash);
         Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(entryPath))), target.EntryHash);
         var moved = service.MovePartToTrash(_root, target);
         Assert.True(moved.Succeeded, moved.ErrorMessage);

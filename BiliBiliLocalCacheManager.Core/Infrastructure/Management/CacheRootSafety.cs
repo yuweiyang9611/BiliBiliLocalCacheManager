@@ -16,6 +16,24 @@ internal static class CacheRootSafety
         return root;
     }
 
+    public static void EnsureDirectChild(string parentPath, string childPath)
+    {
+        var relative = Path.GetRelativePath(
+            Path.GetFullPath(parentPath),
+            Path.GetFullPath(childPath));
+        if (string.IsNullOrWhiteSpace(relative) ||
+            relative == "." ||
+            relative == ".." ||
+            relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) ||
+            Path.IsPathRooted(relative) ||
+            relative.Contains(Path.DirectorySeparatorChar) ||
+            relative.Contains(Path.AltDirectorySeparatorChar))
+        {
+            throw new InvalidOperationException(
+                "The selected path is not a direct child of its managed parent.");
+        }
+    }
+
     public static void EnsurePhysicalDirectory(string path, string description)
     {
         var attributes = File.GetAttributes(path);

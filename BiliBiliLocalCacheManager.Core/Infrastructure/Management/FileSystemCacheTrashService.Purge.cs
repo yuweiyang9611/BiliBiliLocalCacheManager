@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
 using BiliBiliLocalCacheManager.Core.Application.Models;
+using static BiliBiliLocalCacheManager.Core.Infrastructure.Management.PhysicalFileLease;
+using static BiliBiliLocalCacheManager.Core.Infrastructure.Management.CacheRootSafety;
 
 namespace BiliBiliLocalCacheManager.Core.Infrastructure.Management;
 
@@ -649,56 +651,6 @@ public sealed partial class FileSystemCacheTrashService
         progress.CompleteDeletion();
     }
 
-    private static FileStream OpenStateFileLease(string path, string description, bool requireDeleteAccess = true, int bufferSize = 4096)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            var attributes = File.GetAttributes(path);
-            if (attributes.HasFlag(FileAttributes.Directory) ||
-                attributes.HasFlag(FileAttributes.ReparsePoint))
-            {
-                throw new InvalidDataException(
-                    $"{description} must be a physical file.");
-            }
-
-            return new FileStream(
-                path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read,
-                bufferSize: bufferSize,
-                FileOptions.SequentialScan);
-        }
-
-        var handle = OpenWindowsHandle(
-            path,
-            GenericRead | FileReadAttributes | (requireDeleteAccess ? DeleteAccess : 0),
-            FileFlagOpenReparsePoint,
-            description,
-            FileShare.Read);
-        try
-        {
-            var attributes = GetHandleAttributes(handle, description);
-            if (attributes.HasFlag(FileAttributes.Directory) ||
-                attributes.HasFlag(FileAttributes.ReparsePoint))
-            {
-                throw new InvalidDataException(
-                    $"{description} must be a physical file.");
-            }
-
-            return new FileStream(
-                handle,
-                FileAccess.Read,
-                bufferSize: bufferSize,
-                isAsync: false);
-        }
-        catch
-        {
-            handle.Dispose();
-            throw;
-        }
-    }
-
     private static string ReadLockedStateFile(
         FileStream stream,
         int maximumByteCount,
@@ -804,24 +756,6 @@ public sealed partial class FileSystemCacheTrashService
         }
 
         WriteRawFileAtomically(directoryPath, fileName, expectedContents);
-    }
-
-    private static void EnsureDirectChild(string parentPath, string childPath)
-    {
-        var relative = Path.GetRelativePath(
-            Path.GetFullPath(parentPath),
-            Path.GetFullPath(childPath));
-        if (string.IsNullOrWhiteSpace(relative) ||
-            relative == "." ||
-            relative == ".." ||
-            relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) ||
-            Path.IsPathRooted(relative) ||
-            relative.Contains(Path.DirectorySeparatorChar) ||
-            relative.Contains(Path.AltDirectorySeparatorChar))
-        {
-            throw new InvalidOperationException(
-                "The application trash path is not a direct child of its managed parent.");
-        }
     }
 
     private static bool IsPurgeFailure(Exception ex)

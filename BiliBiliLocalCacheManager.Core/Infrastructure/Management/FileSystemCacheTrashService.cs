@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using BiliBiliLocalCacheManager.Core.Application.Contracts;
 using BiliBiliLocalCacheManager.Core.Application.Models;
+using static BiliBiliLocalCacheManager.Core.Infrastructure.Management.PhysicalFileLease;
+using static BiliBiliLocalCacheManager.Core.Infrastructure.Management.CacheRootSafety;
 
 namespace BiliBiliLocalCacheManager.Core.Infrastructure.Management;
 
@@ -279,17 +281,6 @@ public sealed partial class FileSystemCacheTrashService : ICacheTrashService
             Path.IsPathRooted(relative))
         {
             throw new InvalidOperationException("恢复路径不在应用回收站中，已拒绝操作。");
-        }
-    }
-
-    private static void EnsurePhysicalDirectory(string path, string description)
-    {
-        var attributes = File.GetAttributes(path);
-        if (!attributes.HasFlag(FileAttributes.Directory) ||
-            attributes.HasFlag(FileAttributes.ReparsePoint))
-        {
-            throw new InvalidOperationException(
-                $"{description} must be a physical directory, not a symbolic link or directory junction.");
         }
     }
 

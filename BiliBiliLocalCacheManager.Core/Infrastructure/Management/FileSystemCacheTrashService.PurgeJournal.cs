@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
+using static BiliBiliLocalCacheManager.Core.Infrastructure.Management.PhysicalFileLease;
+using static BiliBiliLocalCacheManager.Core.Infrastructure.Management.CacheRootSafety;
 
 namespace BiliBiliLocalCacheManager.Core.Infrastructure.Management;
 

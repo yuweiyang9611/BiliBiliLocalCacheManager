@@ -111,8 +111,8 @@ public sealed class FileSystemCacheIndexBuilder : ICacheIndexBuilder
         CancellationToken cancellationToken,
         IProgress<CacheScanProgress>? progress)
     {
-        using var parentLease = FileSystemCacheTrashService.LeaseScanParent(root, avidDirectory, options.CapturePartIdentities, out var parentError);
-        if (parentLease is null && !TryValidatePhysicalDirectory(avidDirectory, state))
+        using var video = new PartIdentityReader.VideoScan(root, avidDirectory, options.CapturePartIdentities, state.SmallEntryBuffer);
+        if (!video.HasParentLease && !TryValidatePhysicalDirectory(avidDirectory, state))
         {
             return;
         }
@@ -124,17 +124,16 @@ public sealed class FileSystemCacheIndexBuilder : ICacheIndexBuilder
             var entryPath = Path.Combine(segmentDirectory, options.EntryFileName);
             try
             {
-                // With a pinned Windows AV, ReadEntryForScan validates the part through its no-follow directory handle.
-                if (parentLease is null && !TryValidatePhysicalDirectory(segmentDirectory, state))
+                // With a pinned Windows AV, ReadEntry validates the part through its no-follow directory handle.
+                if (!video.HasParentLease && !TryValidatePhysicalDirectory(segmentDirectory, state))
                 {
                     continue;
                 }
 
-                FileSystemCacheTrashService.ScannedPartMetadata metadata;
+                PartIdentityReader.ScannedPartMetadata metadata;
                 try
                 {
-                    metadata = FileSystemCacheTrashService.ReadEntryForScan(root, avidDirectory, segmentDirectory,
-                        entryPath, options.CapturePartIdentities, parentError, state.SmallEntryBuffer, cancellationToken);
+                    metadata = video.ReadEntry(segmentDirectory, entryPath, cancellationToken);
                 }
                 catch (FileNotFoundException)
                 {
@@ -425,7 +424,7 @@ public sealed class FileSystemCacheIndexBuilder : ICacheIndexBuilder
         public Dictionary<BiliSegment, CacheScanPartIdentity>? PartIdentities { get; } = capturePartIdentities ? new() : null;
         private readonly Dictionary<(long Avid, int Page), BiliSegment>? _firstCandidates = capturePartIdentities ? new() : null;
 
-        public void CaptureIncludedPart(BiliSegment segment, FileSystemCacheTrashService.ScannedPartMetadata metadata)
+        public void CaptureIncludedPart(BiliSegment segment, PartIdentityReader.ScannedPartMetadata metadata)
         {
             if (PartIdentities is null) return;
             var key = (segment.Avid, segment.PageIndex);
