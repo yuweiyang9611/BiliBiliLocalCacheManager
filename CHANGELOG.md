@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Override the `glob` and `@electron/asar` versions used by the desktop packaging tools to resolve GHSA-c6wh-w8c3-cv3g.
+
 ## [0.7.0] - 2026-12-12
 
 ### Added
