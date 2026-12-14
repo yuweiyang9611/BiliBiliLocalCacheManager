@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file.
 ### Changed
 
 - Override the `glob` and `@electron/asar` versions used by the desktop packaging tools to resolve GHSA-c6wh-w8c3-cv3g.
+- Keep the native packages uploaded by each CI run for 7 days instead of the 90-day default.
 
 ## [0.7.0] - 2026-12-12
 

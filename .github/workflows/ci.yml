@@ -356,6 +356,7 @@ jobs:
           name: BiliBiliLocalCacheManager-${{ matrix.rid }}
           path: artifacts/ci/${{ matrix.rid }}
           if-no-files-found: error
+          retention-days: 7
 
   linux-distro-xvfb-smoke:
     name: packaged-x11-smoke-${{ matrix.name }}
